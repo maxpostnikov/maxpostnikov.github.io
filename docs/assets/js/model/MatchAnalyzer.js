@@ -41,7 +41,7 @@ export default class MatchAnalyzer {
 
             for (let cursor = index; cursor < line.length; cursor++) {
                 const tile = line[cursor];
-                if (!tile) break;
+                if (!tile || (!tile.wildcard && tile.matchKey === null)) break;
 
                 if (tile.wildcard) {
                     tiles.push(tile);

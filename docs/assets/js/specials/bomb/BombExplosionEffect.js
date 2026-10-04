@@ -1,7 +1,6 @@
 /** Plays batched bomb displacement and camera-shader effects. */
 export default class BombExplosionEffect {
     async play(events, boardView, scene) {
-        const origins = events.map(event => ({ ...event.origin }));
         const affectedTiles = new Map();
 
         events.forEach(event => {
@@ -10,14 +9,14 @@ export default class BombExplosionEffect {
             });
         });
 
-        this.startShader(origins[0], boardView, scene);
+        this.startShader(events[0]?.origin, boardView, scene);
 
         const tweens = [];
         affectedTiles.forEach(tile => {
             const sprite = boardView.getSprite(tile.tileId);
             if (!sprite) return;
 
-            const offset = this.calculateOffset(tile.position, origins);
+            const offset = this.calculateOffset(tile.position, events);
             if (Math.abs(offset.x) <= 0.1 && Math.abs(offset.y) <= 0.1) return;
 
             tweens.push(boardView.tween({
@@ -33,18 +32,18 @@ export default class BombExplosionEffect {
         await Promise.all(tweens);
     }
 
-    calculateOffset(position, origins) {
+    calculateOffset(position, events) {
         let totalX = 0;
         let totalY = 0;
 
-        origins.forEach(origin => {
+        events.forEach(({ origin, radius = 2 }) => {
             const dx = position.x - origin.x;
             const dy = position.y - origin.y;
             const distance = Math.max(Math.abs(dx), Math.abs(dy));
-            if (distance > 4 || distance === 0) return;
+            if (distance > radius + 2 || distance === 0) return;
 
             const length = Math.sqrt(dx * dx + dy * dy);
-            const force = Math.pow(2.5, 5 - distance) * 2;
+            const force = Math.pow(2.5, 5 - distance) * radius;
             totalX += (dx / length) * force;
             totalY += (dy / length) * force;
         });

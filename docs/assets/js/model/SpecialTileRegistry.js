@@ -55,9 +55,9 @@ export default class SpecialTileRegistry {
         return null;
     }
 
-    evaluateCombo(tileA, tileB, context) {
+    evaluateCombo(tileA, tileB, context, board) {
         for (const entry of this.comboRules) {
-            const plan = entry.rule.evaluate(tileA, tileB, context);
+            const plan = entry.rule.evaluate(tileA, tileB, context, board);
             if (plan) return plan;
         }
         return null;

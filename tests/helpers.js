@@ -1,15 +1,11 @@
 import BoardModel from "../docs/assets/js/model/BoardModel.js";
 import SpecialTileRegistry from "../docs/assets/js/model/SpecialTileRegistry.js";
-import BombCreationRule from "../docs/assets/js/specials/bomb/BombCreationRule.js";
-import BombTile from "../docs/assets/js/specials/bomb/BombTile.js";
+import EffectRegistry from "../docs/assets/js/effects/EffectRegistry.js";
+import registerBombPlugin from "../docs/assets/js/specials/bomb/registerBombPlugin.js";
 
 export function createRegistry() {
     const registry = new SpecialTileRegistry();
-    registry.register({
-        type: "bomb",
-        TileClass: BombTile,
-        creationRules: [new BombCreationRule()]
-    });
+    registerBombPlugin(registry, new EffectRegistry());
     return registry;
 }
 

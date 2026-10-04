@@ -1,15 +1,35 @@
-/** Creates one bomb for a connected match containing a run of four or more. */
+const samePosition = (left, right) => left.x === right.x && left.y === right.y;
+
+/** L/T matches (including larger intersections) create one bomb per cluster. */
 export default class BombCreationRule {
     constructor({ priority = 100 } = {}) {
         this.priority = priority;
     }
 
-    evaluate(matchCluster) {
-        const qualifyingRun = matchCluster.runs.find(run => run.length >= 4);
-        if (!qualifyingRun) return null;
+    evaluate(matchCluster, context = {}) {
+        const horizontal = matchCluster.runs.filter(run =>
+            run.orientation === "horizontal" && run.length >= 3
+        );
+        const vertical = matchCluster.runs.filter(run =>
+            run.orientation === "vertical" && run.length >= 3
+        );
+        const intersections = horizontal.flatMap(row =>
+            vertical
+                .filter(column => column.matchKey === row.matchKey)
+                .flatMap(column => row.positions.filter(position =>
+                    column.positions.some(other => samePosition(position, other))
+                ))
+        );
+        if (intersections.length === 0) return null;
+
+        const preferred = context.cascadeDepth === 0 && context.swap
+            ? [context.swap.toA, context.swap.toB].find(position =>
+                matchCluster.positions.some(other => samePosition(position, other))
+            )
+            : null;
 
         return {
-            position: { ...qualifyingRun.positions[0] }
+            position: { ...(preferred ?? intersections[0]) }
         };
     }
 }

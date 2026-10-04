@@ -23,13 +23,12 @@ test("returns oriented runs and combines intersections into one cluster", () => 
     assert.equal(analysis.clusters[0].tiles.length, 5);
 });
 
-test("preserves bomb wildcard matching", () => {
-    const board = createBoardFromRows([[2, 2, "B"]]);
-    const analysis = new MatchAnalyzer().analyze(board);
-
-    assert.equal(analysis.runs.length, 1);
-    assert.equal(analysis.runs[0].matchKey, 2);
-    assert.equal(analysis.runs[0].length, 3);
+test("bombs break color runs even at the start of a line or next to other bombs", () => {
+    for (const row of [[2, 2, "B"], ["B", 2, 2], [2, "B", 2], ["B", "B", "B"]]) {
+        const board = createBoardFromRows([row]);
+        const analysis = new MatchAnalyzer().analyze(board);
+        assert.equal(analysis.runs.length, 0);
+    }
 });
 
 test("empty cells break a possible run", () => {

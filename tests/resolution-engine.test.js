@@ -21,7 +21,7 @@ function createEngine(board, registry, options = {}) {
     });
 }
 
-test("bomb targets its 3x3 neighborhood and rejects direct triggers", () => {
+test("bomb targets its 5x5 neighborhood including itself for direct triggers", () => {
     const registry = createRegistry();
     const board = createBoardFromRows([
         [0, 1, 2, 3, 4],
@@ -35,14 +35,14 @@ test("bomb targets its 3x3 neighborhood and rejects direct triggers", () => {
         trigger: ActivationTrigger.MATCH_CLEAR
     }, board);
 
-    assert.equal(plan.targets.length, 8);
+    assert.equal(plan.targets.length, 25);
     assert.equal(plan.effects[0].affectedTiles.length, 24);
-    assert.equal(bomb.getActivationPlan({
+    assert.deepEqual(bomb.getActivationPlan({
         trigger: ActivationTrigger.TAP
-    }, board), null);
-    assert.equal(bomb.getActivationPlan({
+    }, board), plan);
+    assert.deepEqual(bomb.getActivationPlan({
         trigger: ActivationTrigger.SWAP
-    }, board), null);
+    }, board), plan);
 });
 
 test("corner bomb clips activation targets to the board", () => {
@@ -57,13 +57,14 @@ test("corner bomb clips activation targets to the board", () => {
     }, board);
 
     assert.deepEqual(plan.targets, [
+        { x: 0, y: 0 },
         { x: 1, y: 0 },
         { x: 0, y: 1 },
         { x: 1, y: 1 }
     ]);
 });
 
-test("chain reactions activate each bomb once and batch their effects", () => {
+test("chain reactions activate each bomb once before a single clear", () => {
     const registry = createRegistry();
     const board = createBoardFromRows([
         [0, 1, 2, 3, 4],
@@ -72,19 +73,16 @@ test("chain reactions activate each bomb once and batch their effects", () => {
         [3, 4, 5, 0, 1],
         [4, 5, 0, 1, 2]
     ], registry);
-    const events = createEngine(board, registry).resolveCurrentMatches({
-        trigger: "test"
-    });
-    const activate = events.find(event => event.type === "activate");
-    const effects = events.find(event => event.type === "effects");
-    const spawned = events.find(event => event.type === "spawn-special");
+    const { events } = createEngine(board, registry).dispatchTap({ x: 2, y: 2 });
+    const activations = events.flatMap(event => event.activations ?? []);
+    const effects = events.flatMap(event => event.effects ?? []);
 
     assert.equal(new Set(
-        activate.activations.map(activation => activation.tileId)
+        activations.map(activation => activation.tileId)
     ).size, 2);
-    assert.equal(activate.activations.length, 2);
-    assert.equal(effects.effects.length, 2);
-    assert.equal(spawned.tiles.length, 1);
+    assert.equal(activations.length, 2);
+    assert.equal(effects.length, 2);
+    assert.equal(events.some(event => event.type === "spawn-special"), false);
 });
 
 test("invalid swaps revert both model and presentation events", () => {
@@ -109,9 +107,9 @@ test("invalid swaps revert both model and presentation events", () => {
 test("resolution spawns a special before gravity and refill", () => {
     const registry = createRegistry();
     const board = createBoardFromRows([
-        [1, 2, 3, 4],
-        [0, 0, 0, 0],
-        [2, 3, 4, 5],
+        [1, 2, 0, 4],
+        [0, 0, 0, 1],
+        [2, 3, 0, 5],
         [3, 4, 5, 1]
     ], registry);
     const events = createEngine(board, registry).resolveCurrentMatches({
@@ -252,5 +250,5 @@ test("generic actions reuse activation and effect event contracts", () => {
 test("bomb tile remains a SpecialTile implementation", () => {
     const bomb = new BombTile({ id: "bomb", position: { x: 0, y: 0 } });
     assert.equal(bomb.isSpecial, true);
-    assert.equal(bomb.wildcard, true);
+    assert.equal(bomb.wildcard, false);
 });

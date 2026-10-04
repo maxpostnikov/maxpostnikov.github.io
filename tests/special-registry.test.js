@@ -11,17 +11,13 @@ class TestSpecialTile extends SpecialTile {
     }
 }
 
-test("bomb creation requires four tiles and uses the first qualifying run", () => {
+test("straight matches do not create bombs", () => {
     const registry = createRegistry();
     const analyzer = new MatchAnalyzer();
-    const three = analyzer.analyze(createBoardFromRows([[1, 1, 1]], registry));
-    const four = analyzer.analyze(createBoardFromRows([[1, 1, 1, 1]], registry));
-
-    assert.equal(registry.evaluateCreation(three.clusters[0], {}), null);
-    assert.deepEqual(
-        registry.evaluateCreation(four.clusters[0], {}),
-        { type: "bomb", position: { x: 0, y: 0 } }
-    );
+    for (const count of [3, 4, 5, 6]) {
+        const analysis = analyzer.analyze(createBoardFromRows([Array(count).fill(1)], registry));
+        assert.equal(registry.evaluateCreation(analysis.clusters[0], {}), null);
+    }
 });
 
 test("a crossing shape produces one deterministic creation candidate", () => {
@@ -38,7 +34,7 @@ test("a crossing shape produces one deterministic creation candidate", () => {
     assert.equal(analysis.clusters.length, 1);
     assert.deepEqual(
         registry.evaluateCreation(analysis.clusters[0], {}),
-        { type: "bomb", position: { x: 0, y: 2 } }
+        { type: "bomb", position: { x: 2, y: 2 } }
     );
 });
 

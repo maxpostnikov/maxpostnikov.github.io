@@ -5,6 +5,7 @@ import ColumnLockManager from "./model/ColumnLockManager.js";
 import MatchAnalyzer from "./model/MatchAnalyzer.js";
 import ResolutionEngine from "./model/ResolutionEngine.js";
 import SpecialTileRegistry from "./model/SpecialTileRegistry.js";
+import { ActivationTrigger } from "./model/Tile.js";
 import registerBombPlugin from "./specials/bomb/registerBombPlugin.js";
 import PhaserBoardView from "./view/PhaserBoardView.js";
 import { configureCamera } from "./view/DisplayMetrics.js";
@@ -72,15 +73,15 @@ class Scene1 extends Phaser.Scene {
         this.boardView.createInitialTiles();
 
         this.swipeMinDistance = 20;
-        this.swipeMinTime = 100;
         this.swipeMaxTime = 1000;
         this.swipeStartTime = 0;
         this.swipeStartX = 0;
         this.swipeStartY = 0;
+        this.pointerGesture = null;
 
-        this.input.on("gameobjectdown", this.handleTileClick, this);
         this.input.on("pointerdown", this.handlePointerDown, this);
         this.input.on("pointerup", this.handlePointerUp, this);
+        this.input.on("pointerupoutside", this.cancelPointerGesture, this);
         this.scale.on("resize", this.onResize, this);
 
         this.cameras.main.setPostPipeline("WavePipeline");
@@ -91,18 +92,12 @@ class Scene1 extends Phaser.Scene {
         });
     }
 
-    handleTileClick(_, sprite) {
+    handleTileTap(tileId) {
         if (this.resizeInProgress) return;
-        const tileId = this.boardView.getTileId(sprite);
         const tile = this.board.getById(tileId);
         if (!tile || this.columnLocks.isLocked(tile.position.x)) return;
 
         const selectedTileId = this.boardView.selectedTileId;
-        if (!selectedTileId) {
-            this.boardView.select(tile.id);
-            return;
-        }
-
         if (selectedTileId === tile.id) {
             void this.runTap(tile.position);
             return;
@@ -110,17 +105,15 @@ class Scene1 extends Phaser.Scene {
 
         const selectedTile = this.board.getById(selectedTileId);
         if (
-            !selectedTile ||
-            this.columnLocks.isLocked(selectedTile.position.x)
+            selectedTile &&
+            !this.columnLocks.isLocked(selectedTile.position.x) &&
+            this.board.areAdjacent(selectedTile.position, tile.position)
         ) {
-            this.boardView.select(tile.id);
-            return;
-        }
-
-        if (selectedTile && this.board.areAdjacent(selectedTile.position, tile.position)) {
             void this.runSwap(selectedTile.position, tile.position);
+        } else if (tile.getActivationPlan({ trigger: ActivationTrigger.TAP }, this.board)) {
+            void this.runTap(tile.position);
         } else {
-            this.boardView.clearSelection();
+            this.boardView.select(tile.id);
         }
     }
 
@@ -167,28 +160,47 @@ class Scene1 extends Phaser.Scene {
     }
 
     handlePointerDown(pointer) {
+        if (this.resizeInProgress || this.pointerGesture) return;
         const position = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        const cell = {
+            x: Math.floor(position.x / this.tileWidth),
+            y: Math.floor(position.y / this.tileHeight)
+        };
+        const tile = this.board.get(cell);
+        if (!tile || this.columnLocks.isLocked(cell.x)) return;
+
+        this.pointerGesture = { pointerId: pointer.id, tileId: tile.id, cell };
         this.swipeStartX = position.x;
         this.swipeStartY = position.y;
         this.swipeStartTime = pointer.time;
     }
 
     handlePointerUp(pointer) {
-        if (this.resizeInProgress) return;
+        const gesture = this.pointerGesture;
+        if (!gesture || gesture.pointerId !== pointer.id) return;
+        this.pointerGesture = null;
+        if (this.resizeInProgress || pointer.wasCanceled) return;
         const swipeTime = pointer.time - this.swipeStartTime;
-        if (swipeTime < this.swipeMinTime || swipeTime > this.swipeMaxTime) return;
+        if (swipeTime > this.swipeMaxTime) return;
 
         const position = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         const dx = position.x - this.swipeStartX;
         const dy = position.y - this.swipeStartY;
-        if (Math.sqrt(dx * dx + dy * dy) < this.swipeMinDistance) return;
+        const start = gesture.cell;
+        if (this.board.get(start)?.id !== gesture.tileId) return;
+        if (this.columnLocks.isLocked(start.x)) return;
+
+        if (Math.sqrt(dx * dx + dy * dy) < this.swipeMinDistance) {
+            if (
+                Math.floor(position.x / this.tileWidth) === start.x &&
+                Math.floor(position.y / this.tileHeight) === start.y
+            ) {
+                this.handleTileTap(gesture.tileId);
+            }
+            return;
+        }
 
         const direction = this.getSwipeDirection(dx, dy);
-        const start = {
-            x: Math.floor(this.swipeStartX / this.tileWidth),
-            y: Math.floor(this.swipeStartY / this.tileHeight)
-        };
-        if (!this.board.isValid(start) || !this.board.get(start)) return;
 
         const neighbor = this.getNeighborPosition(start, direction);
         if (!neighbor || !this.board.get(neighbor)) return;
@@ -201,6 +213,12 @@ class Scene1 extends Phaser.Scene {
 
         this.boardView.clearSelection();
         void this.runSwap(start, neighbor);
+    }
+
+    cancelPointerGesture(pointer) {
+        if (this.pointerGesture?.pointerId === pointer.id) {
+            this.pointerGesture = null;
+        }
     }
 
     getSwipeDirection(dx, dy) {
@@ -232,6 +250,7 @@ class Scene1 extends Phaser.Scene {
     }
 
     onResize() {
+        this.pointerGesture = null;
         const gameSize = this.game.displayMetrics;
         configureCamera(this.cameras.main, gameSize);
         if (this.background) {

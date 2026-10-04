@@ -1,4 +1,5 @@
 import { ActivationTrigger } from "./Tile.js";
+import { collectEventColumns } from "./BoardEventColumns.js";
 
 export default class ResolutionEngine {
     constructor({ board, matchAnalyzer, specialTileRegistry, maxCascades = 100 }) {
@@ -51,14 +52,22 @@ export default class ResolutionEngine {
         const comboPlan = this.specialTileRegistry.evaluateCombo(
             tileA,
             tileB,
-            { ...actionContext, trigger: ActivationTrigger.COMBO }
+            { ...actionContext, trigger: ActivationTrigger.COMBO },
+            this.board
         );
         const directActivations = comboPlan
             ? [{ tile: null, plan: comboPlan, trigger: ActivationTrigger.COMBO }]
             : this.getDirectSwapActivations(tileA, tileB, actionContext);
 
         if (directActivations.length > 0) {
-            events.push(...this.resolveActivationPlans(directActivations, actionContext));
+            const resolutionEvents = this.resolveActivationPlans(directActivations, actionContext);
+            if (resolutionEvents.length === 0) {
+                // A chain/effect reaches busy columns. Restore the tentative swap
+                // without consuming tiles, random values, or presentation state.
+                this.board.swap(tileA.position, tileB.position);
+                return { accepted: false, events: [] };
+            }
+            events.push(...resolutionEvents);
             return { accepted: true, events };
         }
 
@@ -66,8 +75,11 @@ export default class ResolutionEngine {
             blockedColumns
         });
         if (analysis.clusters.length > 0) {
-            events.push(...this.resolveMatchCascades(analysis, actionContext));
-            return { accepted: true, events };
+            const resolutionEvents = this.resolveMatchCascades(analysis, actionContext);
+            if (resolutionEvents.length > 0) {
+                events.push(...resolutionEvents);
+                return { accepted: true, events };
+            }
         }
 
         const revertFromA = { ...tileA.position };
@@ -100,12 +112,10 @@ export default class ResolutionEngine {
         const plan = tile.getActivationPlan(context, this.board);
         if (!plan) return { accepted: false, events: [] };
 
-        return {
-            accepted: true,
-            events: this.resolveActivationPlans([
-                { tile, plan, trigger: ActivationTrigger.TAP }
-            ], context)
-        };
+        const events = this.resolveActivationPlans([
+            { tile, plan, trigger: ActivationTrigger.TAP }
+        ], context);
+        return { accepted: events.length > 0, events };
     }
 
     dispatchGeneric(plans, context = {}) {
@@ -114,17 +124,15 @@ export default class ResolutionEngine {
             trigger: context.trigger ?? ActivationTrigger.GENERIC,
             cascadeDepth: context.cascadeDepth ?? 0
         };
-        return {
-            accepted: plans.length > 0,
-            events: this.resolveActivationPlans(
-                plans.map(plan => ({
-                    tile: null,
-                    plan,
-                    trigger: actionContext.trigger
-                })),
-                actionContext
-            )
-        };
+        const events = this.resolveActivationPlans(
+            plans.map(plan => ({
+                tile: null,
+                plan,
+                trigger: actionContext.trigger
+            })),
+            actionContext
+        );
+        return { accepted: plans.length > 0 && events.length > 0, events };
     }
 
     resolveCurrentMatches(context = {}) {
@@ -148,6 +156,7 @@ export default class ResolutionEngine {
             spawnCandidates: [],
             context
         });
+        if (events.length === 0) return events;
         const nextAnalysis = this.matchAnalyzer.analyze(this.board, {
             blockedColumns: context.blockedColumns
         });
@@ -190,12 +199,15 @@ export default class ResolutionEngine {
                 if (candidate) spawnCandidates.push(candidate);
             });
 
-            events.push(...this.executeWave({
+            const waveEvents = this.executeWave({
                 initialTiles: Array.from(initialTiles.values()),
                 seedActivations: [],
                 spawnCandidates,
                 context: matchContext
-            }));
+            });
+            // Leave blocked matches for the board check after column unlock.
+            if (waveEvents.length === 0) break;
+            events.push(...waveEvents);
 
             cascadeDepth++;
             analysis = this.matchAnalyzer.analyze(this.board, {
@@ -206,20 +218,14 @@ export default class ResolutionEngine {
         return events;
     }
 
-    executeWave({
-        initialTiles,
-        seedActivations,
-        spawnCandidates,
-        context
-    }) {
+    planWave({ initialTiles, seedActivations, context }) {
         const clearTiles = new Map();
         const activationQueue = [];
         const queuedIds = new Set();
         const activatedIds = new Set();
-        const activationEvents = [];
-        const effects = [];
+        const stages = [];
 
-        const addClearTile = (tile, trigger) => {
+        const addClearTile = (tile, trigger, depth) => {
             if (!tile) return;
             clearTiles.set(tile.id, tile);
             if (
@@ -227,62 +233,85 @@ export default class ResolutionEngine {
                 !queuedIds.has(tile.id) &&
                 !activatedIds.has(tile.id)
             ) {
-                activationQueue.push({ tile, trigger });
+                activationQueue.push({ tile, trigger, depth });
                 queuedIds.add(tile.id);
             }
         };
 
-        const addPlan = (tile, plan, trigger) => {
+        const addPlan = (tile, plan, trigger, depth) => {
             if (!plan) return;
+            if (plan.sourceTileId && activatedIds.has(plan.sourceTileId)) return;
             if (plan.sourceTileId) activatedIds.add(plan.sourceTileId);
-            activationEvents.push({
-                tileId: plan.sourceTileId ?? tile?.id ?? null,
-                trigger
+            // Combo participants are consumed together and must not fire again
+            // as ordinary specials when the combined blast reaches them.
+            (plan.consumedTileIds ?? []).forEach(id => {
+                activatedIds.add(id);
+                const consumed = this.board.getById(id);
+                if (consumed) clearTiles.set(id, consumed);
             });
-            effects.push(...(plan.effects ?? []));
+            const stage = stages[depth] ??= { activations: [], effects: [] };
+            stage.activations.push({
+                tileId: plan.sourceTileId ?? tile?.id ?? null,
+                trigger,
+                consumedTileIds: [...(plan.consumedTileIds ?? [])]
+            });
+            stage.effects.push(...(plan.effects ?? []));
             (plan.targets ?? []).forEach(position => {
-                addClearTile(this.board.get(position), ActivationTrigger.SPECIAL_CLEAR);
+                addClearTile(this.board.get(position), ActivationTrigger.SPECIAL_CLEAR, depth + 1);
             });
         };
 
         initialTiles.forEach(tile => {
-            addClearTile(tile, ActivationTrigger.MATCH_CLEAR);
+            addClearTile(tile, ActivationTrigger.MATCH_CLEAR, 0);
         });
         seedActivations.forEach(({ tile, plan, trigger }) => {
-            addPlan(tile, plan, trigger);
+            addPlan(tile, plan, trigger, 0);
         });
 
-        while (activationQueue.length > 0) {
-            const { tile, trigger } = activationQueue.shift();
-            queuedIds.delete(tile.id);
+        for (let index = 0; index < activationQueue.length; index++) {
+            const { tile, trigger, depth } = activationQueue[index];
             if (activatedIds.has(tile.id)) continue;
 
-            activatedIds.add(tile.id);
             const plan = tile.getActivationPlan({
                 ...context,
                 trigger
             }, this.board);
-            addPlan(tile, plan, trigger);
+            addPlan(tile, plan, trigger, depth);
+            activatedIds.add(tile.id);
         }
 
         const events = [];
-        if (activationEvents.length > 0) {
-            events.push({ type: "activate", activations: activationEvents });
-        }
-        if (effects.length > 0) {
-            events.push({ type: "effects", effects });
-        }
+        stages.forEach(stage => {
+            events.push({ type: "activate", activations: stage.activations });
+            if (stage.effects.length > 0) {
+                events.push({ type: "effects", effects: stage.effects });
+            }
+        });
 
         const removedTiles = Array.from(clearTiles.values());
+        if (removedTiles.length > 0) {
+            events.push({
+                type: "clear",
+                tiles: removedTiles.map(tile => tile.snapshot())
+            });
+        }
+        return { events, removedTiles };
+    }
+
+    executeWave({ initialTiles, seedActivations, spawnCandidates, context }) {
+        // Plan the entire chain against one board before any mutation or refill.
+        const { events, removedTiles } = this.planWave({
+            initialTiles, seedActivations, context
+        });
+        const blockedColumns = context.blockedColumns ?? new Set();
+        if (Array.from(collectEventColumns(events)).some(x => blockedColumns.has(x))) {
+            return [];
+        }
         if (removedTiles.length === 0) return events;
 
         const affectedColumns = new Set(
             removedTiles.map(tile => tile.position.x)
         );
-        events.push({
-            type: "clear",
-            tiles: removedTiles.map(tile => tile.snapshot())
-        });
         this.board.removeTiles(removedTiles);
 
         const spawned = [];

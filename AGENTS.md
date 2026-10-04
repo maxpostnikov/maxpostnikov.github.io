@@ -23,7 +23,7 @@ This is a web-based Match-3 game built using the Phaser 3 game engine. The proje
 *   **Custom Shaders:**
     *   **Wave Effect:** A periodic diagonal glare that highlights bright objects.
     *   **Explosion Effect:** A ripple wave distortion with a smooth gradient splash at the center, triggered when bombs explode.
-*   **Bombs:** Created by matching 4 or more gems. Bombs use frame 6 of the `gems.png` spritesheet.
+*   **Bombs:** Created by L/T matches of at least five same-colored gems. Tap or swap for a 5×5 blast; swap two bombs for a 9×9 blast. Hit bombs chain once each before gravity. Bombs use frame 6 of the `gems.png` spritesheet and do not act as color wildcards.
 *   **Pluggable Special Tiles:** Match conditions, activation plans, combinations, and effects are registered without adding type-specific branches to the board engine.
 *   **Concurrent Columns:** Only columns touched by an active resolution are locked; disjoint columns remain playable while animations run.
 
