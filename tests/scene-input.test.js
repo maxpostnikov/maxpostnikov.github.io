@@ -11,10 +11,10 @@ before(async () => {
     delete globalThis.Phaser;
 });
 
-function sceneFixture() {
+function sceneFixture(rows = [["B", "B", 1], [1, 2, 3]]) {
     const scene = new Scene1();
     const actions = [];
-    scene.board = createBoardFromRows([["B", "B", 1], [1, 2, 3]]);
+    scene.board = createBoardFromRows(rows);
     scene.columnLocks = new ColumnLockManager();
     scene.tileWidth = scene.tileHeight = 80;
     scene.swipeMinDistance = 20;
@@ -46,6 +46,32 @@ test("swiping between bombs requests one swap and never a tap", () => {
     scene.handlePointerUp({ id: 0, x: 120, y: 40, time: 50 });
     assert.deepEqual(actions, [{ type: "swap", from: { x: 0, y: 0 }, to: { x: 1, y: 0 } }]);
 });
+
+for (const kind of ["H", "V"]) {
+    test(`${kind} rocket tap activates only on release`, () => {
+        const { scene, actions } = sceneFixture([[kind, 1]]);
+        scene.handlePointerDown({ id: 0, x: 40, y: 40, time: 0 });
+        assert.deepEqual(actions, []);
+        scene.handlePointerUp({ id: 0, x: 40, y: 40, time: 50 });
+        assert.deepEqual(actions, [{ type: "tap", position: { x: 0, y: 0 } }]);
+    });
+
+    for (const neighbor of ["H", "V", "B", 1]) {
+        test(`swiping ${kind} rocket onto ${neighbor} requests only one swap`, () => {
+            const { scene, actions } = sceneFixture([[kind, neighbor]]);
+            scene.handlePointerDown({ id: 0, x: 40, y: 40, time: 0 });
+            scene.handlePointerUp({ id: 0, x: 120, y: 40, time: 50 });
+            assert.deepEqual(actions, [{ type: "swap", from: { x: 0, y: 0 }, to: { x: 1, y: 0 } }]);
+        });
+    }
+
+    test(`a selected normal gem can click-swap with a ${kind} rocket`, () => {
+        const { scene, actions } = sceneFixture([[1, kind]]);
+        scene.handleTileTap(scene.board.get({ x: 0, y: 0 }).id);
+        scene.handleTileTap(scene.board.get({ x: 1, y: 0 }).id);
+        assert.deepEqual(actions, [{ type: "swap", from: { x: 0, y: 0 }, to: { x: 1, y: 0 } }]);
+    });
+}
 
 test("normal gem click selection and click-to-swap remain available", () => {
     const { scene, actions } = sceneFixture();

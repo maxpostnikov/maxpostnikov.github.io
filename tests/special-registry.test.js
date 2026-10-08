@@ -16,7 +16,8 @@ test("straight matches do not create bombs", () => {
     const analyzer = new MatchAnalyzer();
     for (const count of [3, 4, 5, 6]) {
         const analysis = analyzer.analyze(createBoardFromRows([Array(count).fill(1)], registry));
-        assert.equal(registry.evaluateCreation(analysis.clusters[0], {}), null);
+        const candidate = registry.evaluateCreation(analysis.clusters[0], {});
+        assert.equal(candidate?.type ?? null, count >= 4 ? "rocket" : null);
     }
 });
 

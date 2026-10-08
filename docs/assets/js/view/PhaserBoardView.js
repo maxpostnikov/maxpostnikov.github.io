@@ -129,7 +129,8 @@ export default class PhaserBoardView {
         }
         await Promise.all(tiles.map(tile => {
             const sprite = this.getSprite(tile.id);
-            if (!sprite) return Promise.resolve();
+            // Effects can finish a tile's disappearance before this final cleanup.
+            if (!sprite || !sprite.visible) return Promise.resolve();
             return this.tween({
                 targets: sprite,
                 scale: 0,

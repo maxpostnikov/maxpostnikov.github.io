@@ -1,5 +1,6 @@
 import Scene1 from "./Scene1.js";
 import ExplosionPipeline from "./pipelines/ExplosionPipeline.js";
+import RocketWavePipeline from "./pipelines/RocketWavePipeline.js";
 import WavePipeline from "./pipelines/WavePipeline.js";
 import { getDisplayMetrics } from "./view/DisplayMetrics.js";
 
@@ -28,7 +29,8 @@ const config = {
     },
     pipeline: { 
         "WavePipeline": WavePipeline,
-        "ExplosionPipeline": ExplosionPipeline
+        "ExplosionPipeline": ExplosionPipeline,
+        "RocketWavePipeline": RocketWavePipeline
     },
     scene: [Scene1]
 };

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'match3-v33';
+const CACHE_NAME = 'match3-v50';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/model/SpecialTileRegistry.js',
   './assets/js/model/Tile.js',
   './assets/js/pipelines/ExplosionPipeline.js',
+  './assets/js/pipelines/RocketWavePipeline.js',
   './assets/js/pipelines/WavePipeline.js',
   './assets/js/specials/bomb/BombCreationRule.js',
   './assets/js/specials/bomb/BombComboRule.js',
@@ -27,6 +28,14 @@ const ASSETS_TO_CACHE = [
   './assets/js/specials/bomb/BombExplosionEffect.js',
   './assets/js/specials/bomb/BombTile.js',
   './assets/js/specials/bomb/registerBombPlugin.js',
+  './assets/js/specials/rocket/RocketTile.js',
+  './assets/js/specials/rocket/RocketCreationRule.js',
+  './assets/js/specials/rocket/RocketComboRule.js',
+  './assets/js/specials/rocket/createRocketPlan.js',
+  './assets/js/specials/rocket/RocketLaunchEffect.js',
+  './assets/js/specials/rocket/RocketImpactWave.js',
+  './assets/js/specials/rocket/RocketWaveProfile.js',
+  './assets/js/specials/rocket/registerRocketPlugin.js',
   './assets/js/view/PhaserBoardView.js',
   './assets/js/view/DisplayMetrics.js',
   './assets/images/background.png',

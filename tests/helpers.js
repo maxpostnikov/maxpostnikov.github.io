@@ -2,10 +2,13 @@ import BoardModel from "../docs/assets/js/model/BoardModel.js";
 import SpecialTileRegistry from "../docs/assets/js/model/SpecialTileRegistry.js";
 import EffectRegistry from "../docs/assets/js/effects/EffectRegistry.js";
 import registerBombPlugin from "../docs/assets/js/specials/bomb/registerBombPlugin.js";
+import registerRocketPlugin from "../docs/assets/js/specials/rocket/registerRocketPlugin.js";
 
 export function createRegistry() {
     const registry = new SpecialTileRegistry();
-    registerBombPlugin(registry, new EffectRegistry());
+    const effects = new EffectRegistry();
+    registerBombPlugin(registry, effects);
+    registerRocketPlugin(registry, effects);
     return registry;
 }
 
@@ -29,6 +32,10 @@ export function createBoardFromRows(rows, registry = createRegistry()) {
             if (value === null) return;
             if (value === "B") {
                 board.createSpecialTile("bomb", { x, y });
+            } else if (value === "H" || value === "V") {
+                board.createSpecialTile("rocket", { x, y }, {
+                    orientation: value === "H" ? "horizontal" : "vertical"
+                });
             } else {
                 board.createNormalTile({ x, y }, value);
             }

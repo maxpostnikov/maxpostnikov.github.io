@@ -7,6 +7,7 @@ import ResolutionEngine from "./model/ResolutionEngine.js";
 import SpecialTileRegistry from "./model/SpecialTileRegistry.js";
 import { ActivationTrigger } from "./model/Tile.js";
 import registerBombPlugin from "./specials/bomb/registerBombPlugin.js";
+import registerRocketPlugin from "./specials/rocket/registerRocketPlugin.js";
 import PhaserBoardView from "./view/PhaserBoardView.js";
 import { configureCamera } from "./view/DisplayMetrics.js";
 
@@ -49,6 +50,7 @@ class Scene1 extends Phaser.Scene {
         this.specialTileRegistry = new SpecialTileRegistry();
         this.effectRegistry = new EffectRegistry();
         registerBombPlugin(this.specialTileRegistry, this.effectRegistry);
+        registerRocketPlugin(this.specialTileRegistry, this.effectRegistry);
 
         const boardSize = this.getBoardSize(displayMetrics);
         this.board = new BoardModel({
@@ -86,6 +88,7 @@ class Scene1 extends Phaser.Scene {
 
         this.cameras.main.setPostPipeline("WavePipeline");
         this.cameras.main.setPostPipeline("ExplosionPipeline");
+        this.cameras.main.setPostPipeline("RocketWavePipeline");
 
         this.time.delayedCall(500, () => {
             this.requestBoardCheck("initial");

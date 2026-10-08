@@ -37,8 +37,8 @@ must not add type-specific branches to `BoardModel`, `ResolutionEngine`, or
 ## Bomb rules
 
 Intersecting same-color horizontal and vertical runs (L/T shapes of at least
-five gems, including larger intersections) create one bomb. Straight four/five
-matches clear normally. On a player swap, creation prefers the moved matching
+five gems, including larger intersections) create one bomb. This rule has priority
+100 and outranks rocket creation. On a player swap, creation prefers the moved matching
 gem, then the other moved matching gem;
 cascades use the first intersection in analyzer order. Creation precedes gravity.
 
@@ -48,3 +48,50 @@ two bombs consumes them in one 9×9 blast centered on the swap destination. Bomb
 caught by either blast trigger ordinary 5×5 explosions in successive chain
 stages, with no gravity or refill between them. Footprints include diagonal
 corners and clip at board edges. Newly created bombs survive their creation wave.
+
+## Rocket rules
+
+Straight runs of four or more same-color gems create one rocket with the same
+orientation as the run (creation priority 50). `RocketTile` requires an
+`orientation` option of `horizontal` or `vertical`, retains it in snapshots, and
+uses spritesheet frame 7 or 8 respectively. Rockets are not color wildcards.
+On a player swap, creation prefers the moved matching gem, then the other moved
+matching gem. Cascades use the upper/left-middle gem of the run. A new rocket
+survives its creation wave, then falls with gravity.
+
+A tap, swap, or another special's clear activates the rocket's entire row or
+column. Its orientation stays fixed, and swaps activate from its new position.
+Swapping two rockets of any orientations consumes them in a cross centered on
+the player's destination (`context.swap.toA`). A rocket plus a bomb consumes both
+and clears the three rows and three columns through that destination. All lines
+clip at board edges. Hit specials chain individually, once each; only swaps form
+combinations. All chain stages complete before gravity and refill.
+
+`rocket-launch` effects capture line origins/endpoints, `hitTiles`, and all visually
+`affectedTiles` in the pure plan, including whether each tile is special. Each launch
+finishes in 500 ms regardless of board dimensions, with speed determined by path
+length in CSS pixels and no line flash. The right/up
+rocket starts first; the opposing rocket appears after one cell of travel, when
+the first has cleared the launch cell; its flight uses the remaining launch time.
+An outward-facing edge projectile exits in 100 ms. Each gem grows by up to 22% and shrinks with smooth
+In Out easing over up to 300 ms on contact, then stays hidden until the final clear
+event removes it. Overlapping paths animate each gem only once; hit specials
+remain visible for their own chain stage. A continuous zipper-shaped wake follows
+each projectile: nearby side gems open by up to 54% of a cell, with exponential
+falloff along the path and a linear taper across three neighboring rows/columns.
+Overlapping wakes use the strongest push rather than adding their displacement.
+Adjacent side rows retain at least 82% of their normal spacing. The launch
+cell's side neighbors receive the strongest push. Early cells produce a stronger,
+deeper opening; later cells produce a shallower one. The wake
+closes smoothly without oscillation and fades fully over the last two cells of
+flight. The distortion shader uses the same profile and centers a soft lens on
+each displaced gem, stretching it across the wake and gently bowing its face.
+Displacement provides the main impact; shader distortion is restrained to 6 CSS pixels.
+Overlapping side lenses blend smoothly rather than switching at cell boundaries.
+The warp fades with displacement, uses CSS pixels, and avoids the launch line.
+Side gems
+are never cleared or activated by the wake. Contact pops are shortened near the
+edge so all motion finishes when the projectiles exit. Temporary objects, displacements,
+and shader channels are cleaned up on completion, failure, or scene shutdown.
+A vertical rocket locks its column and up to three columns on either side touched by its wave;
+disjoint actions remain playable. Horizontal launches and combos span all columns.

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>QA</title>
+    <script>
+        // Keep animation tuning fresh even when the browser reuses cached modules.
+        // The plugin and QA resolve to the same fresh effect module.
+        const rocketEffect = '/docs/assets/js/specials/rocket/RocketLaunchEffect.js';
+        const imports = document.createElement('script');
+        imports.type = 'importmap';
+        imports.textContent = JSON.stringify({
+            imports: { [rocketEffect]: `${rocketEffect}?qa=${Date.now()}` }
+        });
+        document.head.append(imports);
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+    <style>
+        html, body { margin: 0; background: #5a3a33; color: white; font: 14px system-ui; }
+        header { padding: 12px; background: #241d21; }
+        h1 { margin: 0 0 8px; font-size: 18px; }
+        button { padding: 7px 10px; margin: 2px; cursor: pointer; }
+        button:disabled { cursor: default; opacity: 0.5; }
+        button[aria-pressed="true"] { background: #ffe6a1; }
+        p { margin: 6px 0; }
+        #metrics { color: #d6cbd0; }
+        canvas { display: block; width: 100%; height: var(--board-height); }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>QA</h1>
+        <div id="scenarios">
+            <button>Horizontal</button><button>Vertical</button>
+            <button>Rocket + rocket</button><button>Rocket + bomb</button>
+            <button>Mixed chain</button><button>Four-match</button><button>Five-match</button>
+            <button>Bomb</button><button>Bomb + bomb</button><button>Bomb chain</button>
+            <button>L-match</button><button>T-match</button>
+        </div>
+        <div>
+            <button id="run" disabled>Run scenario</button>
+            <button id="density">Density: device</button>
+            <button id="slow" aria-pressed="false">Slow animation</button>
+        </div>
+        <p id="instructions">Loading the game…</p>
+        <p id="status" aria-live="polite">Loading</p>
+        <div id="metrics"></div>
+        <p id="timing">Rocket flight: run a scenario to measure playback.</p>
+    </header>
+    <div id="game"></div>
+    <script type="module">
+        import Scene1 from '/docs/assets/js/Scene1.js';
+        import WavePipeline from '/docs/assets/js/pipelines/WavePipeline.js';
+        import ExplosionPipeline from '/docs/assets/js/pipelines/ExplosionPipeline.js';
+        import RocketWavePipeline from '/docs/assets/js/pipelines/RocketWavePipeline.js';
+        import { getDisplayMetrics } from '/docs/assets/js/view/DisplayMetrics.js';
+
+        let scene;
+        let density = null;
+        let slow = false;
+        let scenario = 'Horizontal';
+        let scenarioAction = { from: { x: 1, y: 2 } };
+        const header = document.querySelector('header');
+        const status = document.querySelector('#status');
+        const instructions = document.querySelector('#instructions');
+        const metrics = document.querySelector('#metrics');
+        const timing = document.querySelector('#timing');
+        const scenarioButtons = [...document.querySelectorAll('#scenarios button')];
+        const runButton = document.querySelector('#run');
+
+        function readMetrics() {
+            const height = Math.max(400, innerHeight - header.offsetHeight);
+            document.documentElement.style.setProperty('--board-height', `${height}px`);
+            return getDisplayMetrics(innerWidth, height, density ?? devicePixelRatio);
+        }
+
+        function describe() {
+            const board = scene.board;
+            metrics.textContent = `${board.cols} × ${board.rows} cells · ` +
+                `${scene.game.displayMetrics.renderWidth} × ${scene.game.displayMetrics.renderHeight} buffer · ` +
+                `${board.getAllTiles().filter(tile => tile.type === 'rocket').length} rockets · ` +
+                `${board.getAllTiles().filter(tile => tile.type === 'bomb').length} bombs · ` +
+                `${scene.columnLocks.snapshot().size} locked columns`;
+            scenarioButtons.forEach(button => {
+                const requiredCols = button.textContent === 'Five-match' ? 5 : 4;
+                button.disabled = scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < requiredCols;
+                button.setAttribute('aria-pressed', String(button.textContent === scenario));
+            });
+            runButton.disabled = scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < 4 ||
+                (scenario === 'Five-match' && board.cols < 5) || !board.get(scenarioAction.from) ||
+                (scenarioAction.to && !board.get(scenarioAction.to));
+        }
+
+        function actionFor(name) {
+            const center = {
+                x: Math.floor(scene.board.cols / 2),
+                y: Math.floor(scene.board.rows / 2)
+            };
+            if (name === 'Bomb' || name === 'Horizontal' || name === 'Vertical') return { from: center };
+            if (name === 'Bomb + bomb') return { from: { x: center.x - 1, y: center.y }, to: center };
+            if (name === 'Bomb chain') return { from: { x: center.x, y: center.y - 2 } };
+            if (name.includes('match')) return { from: { x: 1, y: 1 }, to: { x: 1, y: 2 } };
+            if (name.includes('+')) return { from: { x: 1, y: 2 }, to: { x: 2, y: 2 } };
+            return { from: { x: 1, y: 2 } };
+        }
+
+        function reset(name) {
+            if (scene.activeResolutions || scene.resizeInProgress) return;
+            scenario = name;
+            scenarioAction = actionFor(name);
+            scene.pointerGesture = null;
+            scene.boardView.clearSelection();
+            [...scene.boardView.sprites.keys()].forEach(id => scene.boardView.destroySprite(id));
+            scene.board.removeTiles(scene.board.getAllTiles());
+            for (let y = 0; y < scene.board.rows; y++) {
+                for (let x = 0; x < scene.board.cols; x++) {
+                    scene.board.createNormalTile({ x, y }, (x + 2 * y) % 6);
+                }
+            }
+            let seed = 12345;
+            scene.board.random = () => {
+                seed = (1664525 * seed + 1013904223) >>> 0;
+                return seed / 4294967296;
+            };
+            const special = (x, y, kind) => scene.board.replaceWithSpecial(
+                kind === 'B' ? 'bomb' : 'rocket', { x, y },
+                { orientation: kind === 'H' ? 'horizontal' : 'vertical' }
+            );
+            if (scene.board.cols >= 4) {
+                if (name === 'Horizontal') special(scenarioAction.from.x, scenarioAction.from.y, 'H');
+                if (name === 'Vertical') special(scenarioAction.from.x, scenarioAction.from.y, 'V');
+                if (name === 'Rocket + rocket') { special(1, 2, 'H'); special(2, 2, 'V'); }
+                if (name === 'Rocket + bomb') { special(1, 2, 'H'); special(2, 2, 'B'); }
+                if (name === 'Mixed chain') {
+                    special(1, 2, 'H'); special(3, 2, 'V'); special(3, 4, 'B');
+                }
+                const action = scenarioAction;
+                if (name === 'Bomb') special(action.from.x, action.from.y, 'B');
+                if (name === 'Bomb + bomb') {
+                    special(action.from.x, action.from.y, 'B');
+                    special(action.to.x, action.to.y, 'B');
+                }
+                if (name === 'Bomb chain') {
+                    for (const offset of [0, 2, 4]) special(action.from.x, action.from.y + offset, 'B');
+                }
+                if (name.includes('match')) {
+                    scene.board.getAllTiles().forEach(tile => {
+                        tile.matchKey = tile.frame = 1 + (tile.position.x + 2 * tile.position.y) % 5;
+                    });
+                    const shape = name === 'L-match'
+                        ? [[1, 2], [2, 2], [3, 2], [1, 3], [1, 4]]
+                        : name === 'T-match'
+                            ? [[0, 2], [1, 2], [2, 2], [1, 3], [1, 4]]
+                            : Array.from({ length: Math.min(name === 'Four-match' ? 4 : 5, scene.board.cols) },
+                                (_, x) => [x, 2]);
+                    for (const [x, y] of shape) {
+                        const tile = scene.board.get({ x, y });
+                        tile.matchKey = tile.frame = 0;
+                    }
+                    scene.board.swap({ x: 1, y: 2 }, { x: 1, y: 1 });
+                }
+            }
+            scene.boardView.createInitialTiles();
+            const { from, to } = scenarioAction;
+            const cellName = position => `row ${position.y + 1}, column ${position.x + 1}`;
+            instructions.textContent = to
+                ? `Run the scenario, or swipe from ${cellName(from)} to ${cellName(to)}.`
+                : `Run the scenario, or tap ${cellName(from)}.`;
+            status.textContent = `Ready: ${name}. Select a scenario again to reset its board.`;
+            describe();
+        }
+
+        class QAScene extends Scene1 {
+            preload() {
+                this.load.image('background', '/docs/assets/images/background.png');
+                this.load.spritesheet('gems', '/docs/assets/images/gems.png', {
+                    frameWidth: 256, frameHeight: 256
+                });
+            }
+            create() {
+                super.create();
+                scene = this;
+                // Measure the player actually registered by the game, including
+                // slow motion, rather than displaying a separate timing constant.
+                const rocketPlayer = this.effectRegistry.players.get('rocket-launch');
+                const playRocket = rocketPlayer.play.bind(rocketPlayer);
+                rocketPlayer.play = async (...args) => {
+                    const speed = this.tweens.timeScale;
+                    const started = performance.now();
+                    timing.textContent = `Rocket flight: playing at ${speed}× speed…`;
+                    await playRocket(...args);
+                    timing.textContent = `Last rocket flight: ${Math.round(performance.now() - started)} ms ` +
+                        `at ${speed}× speed (includes frame scheduling).`;
+                };
+                this.time.removeAllEvents();
+                reset(scenario);
+            }
+            async playResolutionEvents(events, options) {
+                if (!events.length) return;
+                const activations = events.flatMap(event => event.activations ?? []).length;
+                const clearCount = events.find(event => event.type === 'clear')?.tiles.length ?? 0;
+                const created = events.filter(event => event.type === 'spawn-special')
+                    .flatMap(event => event.tiles);
+                status.textContent = `Playing ${scenario}: ${activations} activations, first clear ${clearCount}`;
+                try {
+                    const playback = super.playResolutionEvents(events, options);
+                    describe();
+                    await playback;
+                    status.textContent = `Complete ${scenario}: ${activations} activations, first clear ${clearCount}; ` +
+                        `created ${created.map(tile => `${tile.type} ${tile.orientation ?? ''}`).join(', ') || 'none'}`;
+                } catch (error) {
+                    status.textContent = `Error: ${error.message}`;
+                    console.error(error);
+                } finally {
+                    describe();
+                }
+            }
+            async flushPendingWork() {
+                await super.flushPendingWork();
+                if (scene) describe();
+            }
+        }
+
+        const initial = readMetrics();
+        const game = new Phaser.Game({
+            type: Phaser.AUTO, parent: 'game', width: initial.renderWidth, height: initial.renderHeight,
+            antialias: true, pixelArt: false,
+            scale: { mode: Phaser.Scale.NONE, autoCenter: Phaser.Scale.NO_CENTER },
+            callbacks: { preBoot: instance => { instance.displayMetrics = initial; } },
+            pipeline: { WavePipeline, ExplosionPipeline, RocketWavePipeline }, scene: [QAScene]
+        });
+        function resize() {
+            const next = readMetrics();
+            if (game.displayMetrics.renderWidth === next.renderWidth &&
+                game.displayMetrics.renderHeight === next.renderHeight) return;
+            game.displayMetrics = next;
+            game.scale.resize(next.renderWidth, next.renderHeight);
+            if (scene) describe();
+        }
+        scenarioButtons.forEach(button => { button.onclick = () => reset(button.textContent); });
+        runButton.onclick = () => {
+            if (scene.activeResolutions || scene.resizeInProgress) return;
+            const { from, to } = scenarioAction;
+            if (to) void scene.runSwap(from, to);
+            else void scene.runTap(from);
+        };
+        document.querySelector('#density').onclick = event => {
+            density = density === null ? 3 : density === 3 ? 1 : null;
+            event.target.textContent = `Density: ${density === null ? 'device' : `${density}×`}`;
+            resize();
+        };
+        document.querySelector('#slow').onclick = event => {
+            slow = !slow;
+            if (scene) scene.tweens.timeScale = slow ? 0.12 : 1;
+            event.target.setAttribute('aria-pressed', String(slow));
+        };
+        addEventListener('resize', resize);
+        new ResizeObserver(resize).observe(header);
+    </script>
+</body>
+</html>
