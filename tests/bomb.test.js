@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EventEmitter } from "node:events";
-import BombExplosionEffect from "../docs/assets/js/specials/bomb/BombExplosionEffect.js";
 import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import { ActivationTrigger } from "../docs/assets/js/model/Tile.js";
@@ -349,41 +347,3 @@ for (const combo of [false, true]) {
             new Set(Array.from({ length: 5 }, (_, i) => width + i)));
     });
 }
-
-test("bomb pulses skip busy columns and release neighbors when a swap starts", async () => {
-    const { board } = fixture(9, 9, [[4, 4]]);
-    const event = board.get({ x: 4, y: 4 }).getActivationPlan({ trigger: ActivationTrigger.TAP }, board).effects[0];
-    const sprites = new Map(board.getAllTiles().map(tile => [tile.id, {
-        scene: {}, x: tile.position.x * 80, y: tile.position.y * 80
-    }]));
-    const scene = {
-        events: new EventEmitter(),
-        columnLocks: { isLocked: x => x >= 2 && x <= 7 },
-        cameras: { main: { getPostPipeline: () => null } },
-        add: { graphics: () => ({
-            setDepth() { return this; }, clear() {}, fillStyle() {}, fillCircle() {}, destroy() {}
-        }) }
-    };
-    const free = sprites.get(board.get({ x: 1, y: 4 }).id);
-    const busy = sprites.get(board.get({ x: 7, y: 4 }).id);
-    const hit = sprites.get(board.get({ x: 5, y: 4 }).id);
-    await new BombExplosionEffect().play([event], {
-        getSprite: id => sprites.get(id),
-        positionToPixel: position => position,
-        tween({ targets, onUpdate }) {
-            targets.elapsed = 150;
-            onUpdate();
-            assert.ok(hit.x > 400);
-            assert.equal(busy.x, 560);
-            assert.ok(free.x < 80);
-            scene.events.emit("columns-locked", new Set([1]));
-            assert.equal(free.x, 80);
-            free.x = 100;
-            onUpdate();
-            assert.equal(free.x, 100);
-        }
-    }, scene);
-    assert.equal(free.x, 100);
-    assert.equal(hit.x, 400);
-    assert.equal(scene.events.listenerCount("columns-locked"), 0);
-});

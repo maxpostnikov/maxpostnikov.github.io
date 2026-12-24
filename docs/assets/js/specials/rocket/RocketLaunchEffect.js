@@ -1,3 +1,4 @@
+import playEffectClock from "../../effects/playEffectClock.js";
 import RocketImpactWave from "./RocketImpactWave.js";
 
 const LAUNCH_DURATION_MS = 500;
@@ -45,14 +46,12 @@ export default class RocketLaunchEffect {
         }
     }
 
-    async play(events, boardView, scene, waveEvents = events) {
+    async play(events, boardView, scene, waveEvents = events, firstHits) {
         const objects = new Set();
         const savedSprites = new Map();
         const launches = [];
         const hits = new Map();
         const wave = new RocketImpactWave(boardView, scene);
-        let tween;
-        let onShutdown;
         let completed = false;
 
         const remember = sprite => {
@@ -73,7 +72,7 @@ export default class RocketLaunchEffect {
                 }
                 for (const { tileId, delay, horizontal, isSpecial } of this.contacts(event)) {
                     const at = start + delay;
-                    if (isSpecial || hits.get(tileId)?.at <= at) continue;
+                    if (isSpecial || (firstHits && firstHits.get(tileId) !== event) || hits.get(tileId)?.at <= at) continue;
                     hits.set(tileId, {
                         tileId, at, horizontal,
                         duration: Math.min(HIT_DURATION_MS, LAUNCH_DURATION_MS - delay)
@@ -88,6 +87,7 @@ export default class RocketLaunchEffect {
             const targets = new Set(waveEvents.flatMap(event =>
                 (event.type === "rocket-launch" ? event.hitTiles : event.affectedTiles ?? []).map(tile => tile.tileId)
             ));
+            waveEvents.forEach(event => targets.add(event.sourceTileId));
             paths.forEach(({ event, line }) => {
                 const horizontal = line.orientation === "horizontal";
                 const axis = horizontal ? "x" : "y";
@@ -192,35 +192,8 @@ export default class RocketLaunchEffect {
                 wave.update(elapsed);
             };
 
-            completed = await new Promise((resolve, reject) => {
-                onShutdown = () => resolve(false);
-                scene.events.once("shutdown", onShutdown);
-                const clock = { elapsed: 0 };
-                const update = () => {
-                    try {
-                        render(clock.elapsed);
-                    } catch (error) {
-                        reject(error);
-                    }
-                };
-                render(0);
-                tween = scene.tweens.add({
-                    targets: clock,
-                    elapsed: duration,
-                    duration,
-                    ease: "Linear",
-                    onUpdate: update,
-                    onComplete: () => {
-                        clock.elapsed = duration;
-                        update();
-                        resolve(true);
-                    },
-                    onStop: onShutdown
-                });
-            });
+            completed = await playEffectClock(scene, duration, render);
         } finally {
-            if (onShutdown) scene.events.off("shutdown", onShutdown);
-            tween?.remove();
             objects.forEach(object => object.destroy());
             wave.finish();
             if (!completed) {

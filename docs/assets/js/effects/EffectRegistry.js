@@ -58,12 +58,27 @@ export default class EffectRegistry {
             eventsByType.get(event.type).push(event);
         });
 
+        // Only the first impact owns a gem's disappearance, even when
+        // different players cross the same cell at different times.
+        const firstHits = new Map();
+        const times = new Map();
+        for (const event of effectEvents) {
+            const player = this.players.get(event.type);
+            if (!player?.contacts) continue;
+            for (const { tileId, delay } of player.contacts(event)) {
+                const time = (event.startMs ?? 0) + delay;
+                if (times.get(tileId) <= time) continue;
+                times.set(tileId, time);
+                firstHits.set(tileId, event);
+            }
+        }
+
         await Promise.all(Array.from(eventsByType, async ([type, events]) => {
             const player = this.players.get(type);
             if (!player) {
                 throw new Error(`No effect player is registered for "${type}".`);
             }
-            await player.play(events, boardView, scene, effectEvents);
+            await player.play(events, boardView, scene, effectEvents, firstHits);
         }));
     }
 }

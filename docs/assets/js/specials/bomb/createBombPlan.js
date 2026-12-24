@@ -1,5 +1,5 @@
 /** Square blast footprint, including the source, plus nearby visual displacement. */
-export default function createBombPlan({ sourceTileId, origin, radius = 2 }, board) {
+export default function createBombPlan({ sourceTileId, origin, radius = 2, consumedTileIds = [] }, board) {
     const targets = [];
     const hitTiles = [];
     const affectedTiles = [];
@@ -23,6 +23,7 @@ export default function createBombPlan({ sourceTileId, origin, radius = 2 }, boa
 
     return {
         sourceTileId,
+        consumedTileIds,
         targets,
         effects: [{
             type: "bomb-explosion",
@@ -30,6 +31,7 @@ export default function createBombPlan({ sourceTileId, origin, radius = 2 }, boa
             origin: { ...origin },
             radius,
             hitTiles,
+            consumedTileIds,
             affectedTiles
         }]
     };
