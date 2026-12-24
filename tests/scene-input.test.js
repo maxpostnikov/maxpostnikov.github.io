@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import ColumnLockManager from "../docs/assets/js/model/ColumnLockManager.js";
+import PhaserBoardView from "../docs/assets/js/view/PhaserBoardView.js";
 import { createBoardFromRows } from "./helpers.js";
 
 // Scene input uses the real model and handlers; only the Phaser base/view are stubbed.
@@ -158,6 +159,68 @@ test("three reverted swaps trigger a hint after playback and success resets the 
     scene.resolutionEngine.dispatchSwap = () => ({ accepted: true, events: [] });
     await swap();
     assert.equal(scene.wrongSwaps, 0);
+});
+
+test("a settled rocket column can be reused while a narrower cascade is playing", async () => {
+    const { scene } = sceneFixture([[0, 1, 2, "V"], ["H", 3, 4, 5]]);
+    scene.events = new EventEmitter();
+    scene.activeResolutions = 0;
+    scene.resolutionEngine = new ResolutionEngine({
+        board: scene.board,
+        specialTileRegistry: scene.board.specialTileRegistry,
+        matchAnalyzer: new MatchAnalyzer()
+    });
+    // The first refill matches only in columns 0–2. The vertical rocket falls to (3,1).
+    const draws = [1, 1, 1, 2, 2, 3, 4, 4, 5];
+    scene.board.random = () => draws.shift() / 6;
+    const cascade = Promise.withResolvers();
+    const secondRocket = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const locksAtRefill = [];
+    scene.boardView.playEvents = PhaserBoardView.prototype.playEvents;
+    scene.boardView.effectRegistry = {
+        playChain: () => scene.activeResolutions === 2 ? secondRocket.promise : undefined
+    };
+    scene.boardView.playEvent = event => {
+        if (event.type === "refill") locksAtRefill.push(scene.columnLocks.snapshot());
+        if (event.type === "clear" && event.tiles.length === 3) {
+            started.resolve();
+            return cascade.promise;
+        }
+    };
+
+    const first = Scene1.prototype.runTap.call(scene, { x: 0, y: 1 });
+    await started.promise;
+    assert.deepEqual(locksAtRefill, [new Set([0, 1, 2, 3])]);
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0, 1, 2]));
+    const second = Scene1.prototype.runTap.call(scene, { x: 3, y: 1 });
+    assert.equal(scene.activeResolutions, 2);
+    cascade.resolve();
+    await first;
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([3]));
+    secondRocket.resolve();
+    await second;
+    assert.equal(scene.columnLocks.hasAny(), false);
+});
+
+test("a queued resize and board check wait for the last concurrent action", async () => {
+    const { scene } = sceneFixture();
+    const calls = [];
+    scene.applyResize = async () => calls.push("resize");
+    scene.resolutionEngine = {
+        resolveCurrentMatches() {
+            calls.push("check");
+            return [];
+        }
+    };
+    scene.activeResolutions = 1;
+    scene.pendingGameSize = { width: 800, height: 400 };
+    scene.pendingBoardCheck = true;
+    await scene.flushPendingWork();
+    assert.deepEqual(calls, []);
+    scene.activeResolutions = 0;
+    await scene.flushPendingWork();
+    assert.deepEqual(calls, ["resize", "check"]);
 });
 
 test("tapping adjacent vertical rockets starts both animations before either finishes", async () => {

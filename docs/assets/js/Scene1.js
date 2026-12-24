@@ -1,6 +1,6 @@
 import EffectRegistry from "./effects/EffectRegistry.js";
 import BoardModel from "./model/BoardModel.js";
-import { collectEventColumns } from "./model/BoardEventColumns.js";
+import { lastEventByColumn } from "./model/BoardEventColumns.js";
 import ColumnLockManager from "./model/ColumnLockManager.js";
 import MatchAnalyzer from "./model/MatchAnalyzer.js";
 import ResolutionEngine from "./model/ResolutionEngine.js";
@@ -326,7 +326,8 @@ class Scene1 extends Phaser.Scene {
             return;
         }
 
-        const columns = collectEventColumns(events);
+        const remaining = lastEventByColumn(events);
+        const columns = new Set(remaining.keys());
         this.columnLocks.lock(columns);
         this.events.emit("columns-locked", columns);
         this.activeResolutions++;
@@ -339,12 +340,25 @@ class Scene1 extends Phaser.Scene {
             this.boardView.clearSelection();
         }
 
+        const releaseFinished = completedCount => {
+            const finished = new Set();
+            for (const [column, lastIndex] of remaining) {
+                if (lastIndex >= completedCount) continue;
+                finished.add(column);
+                remaining.delete(column);
+            }
+            if (!finished.size) return;
+            this.columnLocks.unlock(finished);
+            this.events.emit("columns-unlocked", finished);
+        };
+
         try {
-            await this.boardView.playEvents(events);
+            await this.boardView.playEvents(events, releaseFinished);
         } catch (error) {
             console.error(error);
         } finally {
-            this.columnLocks.unlock(columns);
+            // A newer action may already own a column released during playback.
+            releaseFinished(events.length);
             this.activeResolutions--;
             if (requestBoardCheck) {
                 this.pendingBoardCheck = true;
@@ -361,7 +375,8 @@ class Scene1 extends Phaser.Scene {
         try {
             while (true) {
                 if (this.pendingGameSize) {
-                    if (this.activeResolutions > 0) break;
+                    // The last active resolution will resume both the resize and board check.
+                    if (this.activeResolutions > 0) return;
 
                     const gameSize = this.pendingGameSize;
                     this.pendingGameSize = null;
@@ -399,13 +414,6 @@ class Scene1 extends Phaser.Scene {
             console.error(error);
         } finally {
             this.flushingPendingWork = false;
-        }
-
-        if (
-            this.pendingBoardCheck ||
-            (this.pendingGameSize && this.activeResolutions === 0)
-        ) {
-            void this.flushPendingWork();
         }
     }
 }

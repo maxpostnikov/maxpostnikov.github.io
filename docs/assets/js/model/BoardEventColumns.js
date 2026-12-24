@@ -4,6 +4,16 @@ function addPosition(columns, position) {
     }
 }
 
+// The model has already applied every cascade. A column is safe for input
+// once playback has caught up with its last change, even across gaps.
+export function lastEventByColumn(events) {
+    const last = new Map();
+    events.forEach((event, index) => {
+        for (const column of collectEventColumns([event])) last.set(column, index);
+    });
+    return last;
+}
+
 export function collectEventColumns(events) {
     const columns = new Set();
 

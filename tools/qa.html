@@ -263,6 +263,7 @@
                 super.create();
                 this.lockOverlay = this.add.graphics().setDepth(8);
                 scene = this;
+                this.events.on('columns-unlocked', describe);
                 const showHint = this.boardView.showHint.bind(this.boardView);
                 this.boardView.showHint = ids => {
                     showHint(ids);

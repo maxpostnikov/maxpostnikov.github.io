@@ -131,11 +131,12 @@ export default class PhaserBoardView {
         };
     }
 
-    async playEvents(events) {
+    async playEvents(events, onProgress) {
         for (let i = 0; i < events.length;) {
             const event = events[i++];
             if (event.type !== "effects") {
                 await this.playEvent(event);
+                onProgress?.(i);
                 continue;
             }
 
@@ -147,6 +148,7 @@ export default class PhaserBoardView {
                 if (next.type === "effects") stages.push(next.effects);
             }
             await this.effectRegistry.playChain(stages, this, this.scene);
+            onProgress?.(i);
         }
     }
 
