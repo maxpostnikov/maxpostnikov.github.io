@@ -1,4 +1,4 @@
-const CACHE_NAME = 'match3-v52';
+const CACHE_NAME = 'match3-v54';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/game.js',
   './assets/js/Scene1.js',
   './assets/js/effects/EffectRegistry.js',
+  './assets/js/effects/playEffectClock.js',
   './assets/js/model/BoardModel.js',
   './assets/js/model/BoardEventColumns.js',
   './assets/js/model/ColumnLockManager.js',

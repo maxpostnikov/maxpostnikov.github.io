@@ -49,9 +49,15 @@ A bomb is not a color wildcard. A tap on release, a swap with an adjacent tile,
 or another special's clear activates a 5×5 square centered on the bomb. Swapping
 two bombs consumes them in one 9×9 blast centered on the swap destination. Bombs
 caught by either blast trigger ordinary 5×5 explosions on contact. Each square
-ring reaches its targets 25 ms after the preceding ring. The outer two rings
+ring reaches its targets 30 ms after the preceding ring. The outer two rings
 only displace tiles. Footprints include diagonal
 corners and clip at board edges. Newly created bombs survive their creation wave.
+
+Each bomb consumes its source sprites on detonation. The burst lasts 432 ms.
+A cleared gem pops outward for 198 ms from first contact, even where rocket
+and bomb paths intersect. Surviving neighbors move at most 10 CSS pixels and
+return to their original centers. Up to eight simultaneous shader ripples
+are shown, with individual bursts for all detonations.
 
 ## Rocket rules
 

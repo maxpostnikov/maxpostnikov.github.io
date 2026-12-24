@@ -4,13 +4,11 @@ export default class BombComboRule {
     evaluate(tileA, tileB, context, board) {
         if (tileA.type !== "bomb" || tileB.type !== "bomb") return null;
 
-        return {
-            ...createBombPlan({
-                sourceTileId: tileA.id,
-                origin: context.swap.toA,
-                radius: 4
-            }, board),
+        return createBombPlan({
+            sourceTileId: tileA.id,
+            origin: context.swap.toA,
+            radius: 4,
             consumedTileIds: [tileA.id, tileB.id]
-        };
+        }, board);
     }
 }

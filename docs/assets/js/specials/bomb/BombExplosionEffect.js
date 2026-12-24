@@ -1,11 +1,62 @@
-const RING_MS = 25;
-const PULSE_MS = 200;
+import playEffectClock from "../../effects/playEffectClock.js";
+
+const RING_MS = 30;
+const BURST_MS = 432;
+const POP_MS = 198;
+const PUSH_MS = 228;
 
 function ring(origin, position) {
     return Math.max(Math.abs(position.x - origin.x), Math.abs(position.y - origin.y));
 }
 
-/** Each blast expands one square ring at a time, including diagonal contacts. */
+// Deterministic rays keep the burst stable between frames, including slow motion.
+function drawBurst(graphics, { x, y }, radius, age, cell) {
+    const t = age / BURST_MS;
+    const reach = cell * (radius + 0.5);
+    const spread = 1 - (1 - t) ** 3;
+    const fade = (1 - t) ** 2;
+    const count = radius === 4 ? 22 : 14;
+    const size = cell * (radius === 4 ? 1.45 : 1);
+    const core = Math.max(0, 1 - age / 228);
+
+    for (let i = 0; i < count; i++) {
+        const angle = (i + 0.25) * 2 * Math.PI / count;
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        const travel = reach * (0.50 + 0.44 * ((i * 7) % 11) / 10);
+        const distance = 16 + travel * spread;
+        const px = x + dx * distance;
+        const py = y + dy * distance + t * t * 32;
+        const width = (i % 2 ? 3 : 5) * (1 - t);
+        const tail = Math.min(distance, size * 0.64 * (1 - t));
+        graphics.fillStyle(i % 2 ? 0xffb134 : 0xfff3bd, 1 - t * t);
+        graphics.fillTriangle(px - dy * width, py + dx * width,
+            px + dy * width, py - dx * width, px - dx * tail, py - dy * tail);
+        graphics.fillCircle(px, py, width);
+    }
+    if (core) {
+        const r = size * Math.sqrt(core);
+        for (let i = 1; i <= 8; i++) {
+            graphics.fillStyle(0xff9d24, 0.18 * core);
+            graphics.fillCircle(x, y, r * (1.7 - 0.17 * i));
+        }
+        graphics.fillStyle(0xfff9d5, Math.sqrt(core));
+        for (let i = 0; i < 8; i++) {
+            const angle = i * Math.PI / 4 + t * 0.45;
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle);
+            const tip = r * (i % 2 ? 0.58 : 1);
+            graphics.fillTriangle(x - dy * r * 0.25, y + dx * r * 0.25,
+                x + dy * r * 0.25, y - dx * r * 0.25, x + dx * tip, y + dy * tip);
+        }
+        graphics.fillCircle(x, y, r * 0.26);
+    }
+
+    // The front meets each tile center at the same instant as contacts().
+    const extent = Math.min(age / RING_MS * cell, reach + 12 * spread);
+    return { x, y, extent, fade };
+}
+
 export default class BombExplosionEffect {
     *contacts(event) {
         for (const tile of event.affectedTiles) {
@@ -14,98 +65,86 @@ export default class BombExplosionEffect {
         }
     }
 
-    async play(events, boardView, scene, waveEvents = events) {
+    async play(events, boardView, scene, waveEvents = events, firstHits) {
         const fixed = new Set(waveEvents.flatMap(event => [
-            event.sourceTileId, ...(event.hitTiles ?? []).map(tile => tile.tileId)
+            event.sourceTileId, ...(event.consumedTileIds ?? [])
         ]));
         const motions = new Map();
         const blasts = events.map(event => ({
             event, start: event.startMs ?? 0, center: boardView.positionToPixel(event.origin)
         }));
-        let duration = 0;
+        const duration = Math.max(...blasts.map(blast => blast.start)) + BURST_MS;
         for (const { event, start } of blasts) {
-            duration = Math.max(duration, start + PULSE_MS);
+            for (const id of [event.sourceTileId, ...(event.consumedTileIds ?? [])]) {
+                motions.set(id, { at: start, consumed: true });
+            }
             for (const { tileId, position } of event.affectedTiles) {
                 if (fixed.has(tileId)) continue;
-                const sprite = boardView.getSprite(tileId);
-                if (!sprite) continue;
                 const distance = ring(event.origin, position);
                 const at = start + distance * RING_MS;
+                const clear = distance <= event.radius;
+                const owner = firstHits?.get(tileId);
+                if (owner && owner !== event) continue;
+                // A single impulse per sprite prevents stacked blasts throwing
+                // surviving gems across the board. Clears take priority.
+                const prior = motions.get(tileId);
+                if (prior && (prior.clear === clear ? prior.at <= at : prior.clear)) continue;
                 const dx = position.x - event.origin.x;
                 const dy = position.y - event.origin.y;
-                const force = Math.pow(2.5, 5 - distance) * event.radius / Math.hypot(dx, dy);
-                if (!motions.has(sprite)) motions.set(sprite, { x: sprite.x, y: sprite.y, pulses: [] });
-                motions.get(sprite).pulses.push({ at, x: dx * force, y: dy * force });
-                duration = Math.max(duration, at + PULSE_MS);
+                const travel = clear ? 16 : 10 / (distance - event.radius);
+                const force = travel / Math.hypot(dx, dy);
+                motions.set(tileId, { at, clear, dx: dx * force, dy: dy * force });
             }
         }
 
+        const pipeline = scene.cameras?.main?.getPostPipeline?.("ExplosionPipeline");
+        const shader = Array.isArray(pipeline) ? pipeline[0] : pipeline;
         const graphics = scene.add.graphics().setDepth(2);
-        const clock = { elapsed: 0 };
-        const render = () => {
+        const saved = new Map();
+        let completed = false;
+        const render = elapsed => {
             graphics.clear();
-            for (const blast of blasts) {
-                const age = clock.elapsed - blast.start;
-                if (age < 0 || age >= PULSE_MS) continue;
-                if (!blast.started) {
-                    blast.started = true;
-                    this.startShader(blast.event.origin, boardView, scene);
-                }
-                // The camera shader has a single center. Keep each simultaneous
-                // detonation visible even when another takes over the shader.
-                const t = age / PULSE_MS;
-                graphics.fillStyle(0xffdf8c, (1 - t) ** 2);
-                graphics.fillCircle(blast.center.x, blast.center.y, 24 + 44 * t);
+            const waves = [];
+            for (const { event, start, center } of blasts) {
+                const age = elapsed - start;
+                if (age < 0 || age >= BURST_MS) continue;
+                waves.push(drawBurst(graphics, center, event.radius, age, boardView.tileWidth));
             }
-            motions.forEach(({ x, y, pulses }, sprite) => {
-                if (!sprite.scene) return;
-                sprite.x = x;
-                sprite.y = y;
-                for (const pulse of pulses) {
-                    const t = (clock.elapsed - pulse.at) / PULSE_MS;
-                    if (t <= 0 || t >= 1) continue;
-                    const strength = 1 - Math.abs(2 * t - 1) ** 3;
-                    sprite.x += pulse.x * strength;
-                    sprite.y += pulse.y * strength;
+            shader?.channels.set(graphics, waves);
+
+            motions.forEach(({ at, consumed, clear, dx, dy }, id) => {
+                if (elapsed < at) return;
+                const sprite = boardView.getSprite(id);
+                if (!sprite?.visible) return;
+                if (!saved.has(sprite)) {
+                    const { x, y, scaleX, scaleY } = sprite;
+                    saved.set(sprite, { x, y, scaleX, scaleY });
+                }
+                const original = saved.get(sprite);
+                const t = Math.min(1, (elapsed - at) / (clear ? POP_MS : PUSH_MS));
+                if (consumed || (clear && t === 1)) {
+                    sprite.setVisible(false);
+                    return;
+                }
+                const strength = clear ? 1 - (1 - t) ** 3 : Math.sin(t * Math.PI) ** 2;
+                sprite.setPosition(original.x + dx * strength, original.y + dy * strength);
+                if (clear) {
+                    const scale = (1 + 0.2 * Math.sin(Math.PI * t)) * (1 - t * t);
+                    sprite.setScale(original.scaleX * scale, original.scaleY * scale);
                 }
             });
         };
         try {
-            render();
-            await boardView.tween({ targets: clock, elapsed: duration, duration, onUpdate: render });
+            completed = await playEffectClock(scene, duration, render);
         } finally {
+            shader?.channels.delete(graphics);
             graphics.destroy();
-            motions.forEach(({ x, y }, sprite) => {
-                if (sprite.scene) sprite.setPosition(x, y);
+            saved.forEach(({ x, y, scaleX, scaleY }, sprite) => {
+                if (!sprite.scene) return;
+                sprite.setPosition(x, y);
+                sprite.setScale(scaleX, scaleY);
+                if (!completed) sprite.setVisible(true);
             });
         }
-    }
-
-    startShader(origin, boardView, scene) {
-        if (!origin) return;
-        const pipeline = scene.cameras.main.getPostPipeline("ExplosionPipeline");
-        if (!pipeline) return;
-
-        const center = boardView.positionToPixel(origin);
-        pipeline.set2f("uCenter", center.x, center.y);
-        pipeline.set1f("uActive", 1.0);
-
-        if (scene.explosionShaderTween) {
-            scene.explosionShaderTween.stop();
-        }
-
-        const shaderData = { time: 0.0 };
-        scene.explosionShaderTween = scene.tweens.add({
-            targets: shaderData,
-            time: 1.0,
-            duration: 600,
-            onUpdate: () => {
-                pipeline.set1f("uTime", shaderData.time);
-            },
-            onComplete: () => {
-                pipeline.set1f("uActive", 0.0);
-                scene.explosionShaderTween = null;
-            }
-        });
     }
 }

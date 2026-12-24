@@ -335,8 +335,8 @@ for (const pair of [["H", "V"], ["H", "B"], ["B", "B"]]) {
         ]);
         const { events } = engine.dispatchSwap({ x: 4, y: 5 }, { x: 5, y: 5 });
         const chain = schedule(events);
-        const firstHit = pair[0] === "B" ? 75 : 60 + 360 * Math.sqrt(2.2 / 6);
-        assert.deepEqual(chain.map(e => e.startMs), [0, firstHit, firstHit + 50]);
+        const firstHit = pair[0] === "B" ? 90 : 60 + 360 * Math.sqrt(2.2 / 6);
+        assert.deepEqual(chain.map(e => e.startMs), [0, firstHit, firstHit + 60]);
         assert.equal(chain[1].type, "bomb-explosion");
         assert.equal(chain[2].type, "rocket-launch");
     });
@@ -347,12 +347,12 @@ test("a closer bomb can trigger a distant rocket before a direct hit on the same
     const chain = schedule(engine.dispatchTap({ x: 5, y: 5 }).events);
     assert.equal(chain.length, 3);
     assert.ok(Math.abs(chain[1].startMs - (60 + 360 * Math.sqrt(0.2 / 6))) < 1e-6);
-    assert.equal(chain[2].startMs, chain[1].startMs + 50);
+    assert.equal(chain[2].startMs, chain[1].startMs + 60);
     assert.ok(chain[2].startMs < 60 + 360 * Math.sqrt(2.2 / 6));
 });
 
 test("a double bomb triggers both specials in the same square ring simultaneously", () => {
     const { engine } = fixture(11, 11, [[4, 5, "B"], [5, 5, "B"], [8, 5, "B"], [8, 7, "V"]]);
     const { events } = engine.dispatchSwap({ x: 4, y: 5 }, { x: 5, y: 5 });
-    assert.deepEqual(schedule(events).map(e => e.startMs), [0, 75, 75]);
+    assert.deepEqual(schedule(events).map(e => e.startMs), [0, 90, 90]);
 });
