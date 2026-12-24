@@ -245,33 +245,30 @@ export default class PhaserBoardView {
     }
 
     async refillTiles(entries) {
-        let clip;
-        let mask;
-        await Promise.all(entries.map(async entry => {
+        await Promise.all(entries.map(entry => {
             const sprite = this.createSprite(entry.tile);
             const target = this.positionToPixel(entry.tile.position);
             const top = this.board.firstRow(entry.tile.position.x) * this.tileHeight;
             sprite.y = top - this.tileHeight * (entry.entryIndex + 1);
-            if (top) {
-                // Share the clip across this batch, including simultaneous drops.
-                if (!mask) {
-                    clip = this.scene.make.graphics({ add: false });
-                    clip.fillStyle(0xffffff).fillRect(0, top,
-                        this.board.cols * this.tileWidth, this.board.rows * this.tileHeight);
-                    mask = clip.createGeometryMask();
-                }
-                sprite.setMask(mask);
-            }
-            await this.tween({
+            const drop = {
                 targets: sprite,
                 y: target.y,
                 duration: 400,
                 ease: "Bounce.easeOut"
-            });
-            if (top) sprite.clearMask();
+            };
+
+            if (top > 0) {
+                const revealStart = top + this.tileHeight * 0.1;
+                const revealDistance = this.tileHeight * 0.4;
+                sprite.alpha = 0;
+                drop.onUpdate = () => {
+                    // Keep the tile opaque through the landing bounce.
+                    if (sprite.alpha === 1 || sprite.y <= revealStart) return;
+                    sprite.alpha = Math.min(1, (sprite.y - revealStart) / revealDistance);
+                };
+            }
+            return this.tween(drop);
         }));
-        mask?.destroy();
-        clip?.destroy();
     }
 
     async playResize({ removed, moves, added }) {
