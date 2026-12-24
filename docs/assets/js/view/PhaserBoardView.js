@@ -51,7 +51,11 @@ export default class PhaserBoardView {
         this.displayedCoins = 0;
     }
 
-    async flyCoin(sprite) {
+    flyCoin(sprite) {
+        // The flight owns this mesh now. Board cleanup and input can move on.
+        this.sprites.delete(sprite.tileId);
+        this.group.remove(sprite);
+        sprite.disableInteractive();
         sprite.idleTilt.stop();
         sprite.setDepth(7);
         const { x, y, rotateY, scaleX } = sprite;
@@ -61,7 +65,7 @@ export default class PhaserBoardView {
         // Bow horizontal paths downward and vertical paths to the right.
         const bend = (dx > dy ? -1 : 1) * Math.min(0.32, 150 / distance);
         const flight = { progress: 0 };
-        await this.tween({
+        this.scene.tweens.add({
             targets: flight,
             progress: 1,
             duration: 480 + Math.min(160, distance * 0.2),
@@ -72,11 +76,13 @@ export default class PhaserBoardView {
                 sprite.setPosition(x - dx * t + dy * arc, y - dy * t - dx * arc);
                 sprite.rotateY = rotateY * (1 - t);
                 sprite.setScale(scaleX + (this.coinIcon.scaleX - scaleX) * t);
+            },
+            onComplete: () => {
+                sprite.destroy();
+                this.coinLabel.setText(String(++this.displayedCoins));
+                this.coinLabel.setScale(Math.min(1, 76 / this.coinLabel.width));
             }
         });
-        // Disjoint columns can finish in any order. Count each arrival individually.
-        this.coinLabel.setText(String(++this.displayedCoins));
-        this.coinLabel.setScale(Math.min(1, 76 / this.coinLabel.width));
     }
 
     createInitialTiles() {
@@ -210,7 +216,10 @@ export default class PhaserBoardView {
         }
         await Promise.all(tiles.map(tile => {
             const sprite = this.getSprite(tile.id);
-            if (sprite?.isCoin) return this.flyCoin(sprite);
+            if (sprite?.isCoin) {
+                this.flyCoin(sprite);
+                return;
+            }
             // Effects can finish a tile's disappearance before this final cleanup.
             if (!sprite || !sprite.visible) return Promise.resolve();
             return this.tween({

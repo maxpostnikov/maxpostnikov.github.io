@@ -130,3 +130,44 @@ test("refills below the counter keep normal drop spacing and start one row lower
         [-160, 40, false], [-80, 120, false]
     ]);
 });
+
+test("drops proceed while detached coins fly and score in arrival order", async () => {
+    const flights = [];
+    const group = new Set();
+    const scene = {
+        add: { group: () => ({ remove: sprite => group.delete(sprite) }) },
+        tweens: { add: config => flights.push(config) }
+    };
+    const view = new PhaserBoardView({ scene });
+    view.coinIcon = { x: 36, y: 40 };
+    view.displayedCoins = 0;
+    view.coinLabel = { setText(text) { this.text = text; }, setScale() {}, width: 20 };
+    const coins = [1, 2].map(tileId => ({
+        tileId, isCoin: true, x: 120, y: 80 * tileId,
+        idleTilt: { stop() {} },
+        setDepth() {},
+        disableInteractive() { this.disabled = true; },
+        destroy() { this.destroyed = true; }
+    }));
+    for (const coin of coins) {
+        group.add(coin);
+        view.sprites.set(coin.tileId, coin);
+    }
+    let dropped = false;
+    view.moveSprites = () => { dropped = true; };
+    await view.playEvents([
+        { type: "clear", tiles: [{ id: 1 }, { id: 2 }] },
+        { type: "drop", moves: [] }
+    ]);
+    assert.ok(dropped);
+    assert.equal(group.size, 0);
+    assert.equal(view.sprites.size, 0);
+    assert.ok(coins.every(coin => coin.disabled && !coin.destroyed));
+    assert.equal(view.displayedCoins, 0);
+    flights[1].onComplete();
+    assert.equal(view.coinLabel.text, "1");
+    assert.ok(coins[1].destroyed && !coins[0].destroyed);
+    flights[0].onComplete();
+    assert.equal(view.coinLabel.text, "2");
+    assert.ok(coins[0].destroyed);
+});
