@@ -99,24 +99,29 @@ test("rocket and bomb combo reaches the playable part of the top row", () => {
     assert.equal(board.getAllTiles().length, 18);
 });
 
-test("refills below the counter keep normal drop spacing and start one row lower", async () => {
+test("refills keep full size and normal spacing, fading in only under the counter", async () => {
     const board = new BoardModel({ rows: 3, cols: 3, reservedTopCells: 2 });
-    const clip = {
-        fillStyle() { return this; },
-        fillRect(x, y) { assert.equal(y, 80); },
-        createGeometryMask() { return { destroy() {} }; },
-        destroy() {}
-    };
-    const scene = { add: { group: () => ({}) }, make: { graphics: () => clip } };
-    const view = new PhaserBoardView({ scene, board, tileHeight: 80, tileWidth: 80 });
+    const scene = { add: { group: () => ({}) } };
+    const tileScale = 80 / 256;
+    const view = new PhaserBoardView({ scene, board, tileHeight: 80, tileWidth: 80, tileScale });
     const drops = [];
-    view.createSprite = () => ({
-        setMask(mask) { this.mask = mask; },
-        clearMask() { this.mask = null; }
+    view.createSprite = tile => ({
+        top: board.firstRow(tile.position.x) * 80,
+        alpha: 1,
+        scale: tileScale
     });
-    view.tween = ({ targets, y, ease }) => {
+    view.tween = ({ targets: sprite, y, ease, duration, onUpdate }) => {
         assert.equal(ease, "Bounce.easeOut");
-        drops.push([targets.y, y, Boolean(targets.mask)]);
+        assert.equal(duration, 400);
+        drops.push([sprite.y, y]);
+        assert.equal(sprite.alpha, sprite.top ? 0 : 1);
+        assert.equal(sprite.scale, tileScale);
+        for (const [offset, alpha] of [[8, 0], [24, 0.5], [40, 1], [16, 1]]) {
+            sprite.y = sprite.top + offset;
+            onUpdate?.();
+            assert.equal(sprite.alpha, sprite.top ? alpha : 1);
+            assert.equal(sprite.scale, tileScale);
+        }
     };
     for (const x of [0, 1, 2]) {
         const y = board.firstRow(x);
@@ -125,8 +130,8 @@ test("refills below the counter keep normal drop spacing and start one row lower
     }
     await view.refillTiles(board.refillColumns([0, 1, 2]));
     assert.deepEqual(drops, [
-        [-80, 120, true], [0, 200, true],
-        [-80, 120, true], [0, 200, true],
-        [-160, 40, false], [-80, 120, false]
+        [-80, 120], [0, 200],
+        [-80, 120], [0, 200],
+        [-160, 40], [-80, 120]
     ]);
 });
