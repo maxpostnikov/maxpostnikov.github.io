@@ -16,7 +16,6 @@
         });
         document.head.append(imports);
     </script>
-    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
     <style>
         html, body { margin: 0; background: #5a3a33; color: white; font: 14px system-ui; }
         header { padding: 12px; background: #241d21; }
@@ -45,6 +44,7 @@
             <button id="run" disabled>Run scenario</button>
             <button id="density">Density: device</button>
             <button id="slow" aria-pressed="false">Slow animation</button>
+            <button id="highlight" aria-pressed="false">Highlight blocked columns</button>
         </div>
         <p id="instructions">Loading the game…</p>
         <p id="status" aria-live="polite">Loading</p>
@@ -52,6 +52,8 @@
         <p id="timing">Rocket flight: run a scenario to measure playback.</p>
     </header>
     <div id="game"></div>
+    <script src="/node_modules/phaser/dist/phaser.min.js"
+        onerror="document.querySelector('#status').textContent = 'Phaser unavailable. Run npm ci in the repository root and reload.'"></script>
     <script type="module">
         import Scene1 from '/docs/assets/js/Scene1.js';
         import WavePipeline from '/docs/assets/js/pipelines/WavePipeline.js';
@@ -74,6 +76,7 @@
         const timing = document.querySelector('#timing');
         const scenarioButtons = [...document.querySelectorAll('#scenarios button')];
         const runButton = document.querySelector('#run');
+        const highlightButton = document.querySelector('#highlight');
 
         function readMetrics() {
             const height = Math.max(400, innerHeight - header.offsetHeight);
@@ -83,11 +86,22 @@
 
         function describe() {
             const board = scene.board;
+            const locked = scene.columnLocks.snapshot();
+            const overlay = scene.lockOverlay.clear();
+            if (locked.size && highlightButton.getAttribute('aria-pressed') === 'true') {
+                const width = scene.tileWidth;
+                const height = board.rows * scene.tileHeight;
+                overlay.fillStyle(0x54eaff, 0.22).lineStyle(2, 0x54eaff, 0.9);
+                for (const column of locked) {
+                    overlay.fillRect(column * width, 0, width, height);
+                    overlay.strokeRect(column * width + 1, 1, width - 2, height - 2);
+                }
+            }
             metrics.textContent = `${board.cols} × ${board.rows} cells · ` +
                 `${scene.game.displayMetrics.renderWidth} × ${scene.game.displayMetrics.renderHeight} buffer · ` +
                 `${board.getAllTiles().filter(tile => tile.type === 'rocket').length} rockets · ` +
                 `${board.getAllTiles().filter(tile => tile.type === 'bomb').length} bombs · ` +
-                `${scene.columnLocks.snapshot().size} locked columns`;
+                `${locked.size} locked columns`;
             scenarioButtons.forEach(button => {
                 const requiredCols = minCols(button.textContent);
                 button.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < requiredCols;
@@ -143,13 +157,15 @@
                 { orientation: kind === 'H' ? 'horizontal' : 'vertical' }
             );
             if (scene.board.cols >= minCols(name)) {
+                const bombs = ['Bomb', 'Bomb chain', 'Parallel bombs'].includes(name);
                 if (scenarioAction.second) {
-                    const bombs = name === 'Parallel bombs';
                     for (const { x, y } of [scenarioAction.from, scenarioAction.second]) {
                         special(x, y, bombs ? 'B' : 'V');
                     }
-                    // Continue the board pattern above falling gems so a random
-                    // cascade cannot reserve the second special's column.
+                }
+                if (bombs || scenarioAction.second) {
+                    // Keep refill matches from locking columns outside the blast
+                    // or reserving the second special before it can fire.
                     scene.board.random = () => {
                         const { board } = scene;
                         for (let x = 0; x < board.cols; x++) {
@@ -245,6 +261,7 @@
             }
             create() {
                 super.create();
+                this.lockOverlay = this.add.graphics().setDepth(8);
                 scene = this;
                 const showHint = this.boardView.showHint.bind(this.boardView);
                 this.boardView.showHint = ids => {
@@ -355,6 +372,11 @@
             slow = !slow;
             if (scene) scene.tweens.timeScale = slow ? 0.12 : 1;
             event.target.setAttribute('aria-pressed', String(slow));
+        };
+        highlightButton.onclick = () => {
+            const enabled = highlightButton.getAttribute('aria-pressed') === 'true';
+            highlightButton.setAttribute('aria-pressed', String(!enabled));
+            if (scene) describe();
         };
         addEventListener('resize', resize);
         new ResizeObserver(resize).observe(header);
