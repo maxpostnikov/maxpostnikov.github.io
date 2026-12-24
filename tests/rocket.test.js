@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import EffectRegistry from "../docs/assets/js/effects/EffectRegistry.js";
+import BombExplosionEffect from "../docs/assets/js/specials/bomb/BombExplosionEffect.js";
+import RocketLaunchEffect from "../docs/assets/js/specials/rocket/RocketLaunchEffect.js";
 import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import { ActivationTrigger } from "../docs/assets/js/model/Tile.js";
@@ -316,4 +319,40 @@ test("side waves capture neighboring specials without clearing or activating the
         assert.ok(effects(result.events)[0].affectedTiles.some(tile => tile.tileId === neighbor.id));
         assert.ok(!firstClear(result.events).tiles.some(tile => tile.id === neighbor.id));
     }
+});
+
+function schedule(events) {
+    const registry = new EffectRegistry();
+    registry.register("rocket-launch", new RocketLaunchEffect());
+    registry.register("bomb-explosion", new BombExplosionEffect());
+    return registry.scheduleChain(events.filter(e => e.type === "effects").map(e => e.effects));
+}
+
+for (const pair of [["H", "V"], ["H", "B"], ["B", "B"]]) {
+    test(pair.join("+") + " triggers a bomb and then a rocket on first contact", () => {
+        const { engine } = fixture(11, 11, [
+            [4, 5, pair[0]], [5, 5, pair[1]], [8, 5, "B"], [10, 7, "V"]
+        ]);
+        const { events } = engine.dispatchSwap({ x: 4, y: 5 }, { x: 5, y: 5 });
+        const chain = schedule(events);
+        const firstHit = pair[0] === "B" ? 75 : 60 + 360 * Math.sqrt(2.2 / 6);
+        assert.deepEqual(chain.map(e => e.startMs), [0, firstHit, firstHit + 50]);
+        assert.equal(chain[1].type, "bomb-explosion");
+        assert.equal(chain[2].type, "rocket-launch");
+    });
+}
+
+test("a closer bomb can trigger a distant rocket before a direct hit on the same row", () => {
+    const { engine } = fixture(11, 11, [[5, 5, "H"], [6, 5, "B"], [8, 5, "V"]]);
+    const chain = schedule(engine.dispatchTap({ x: 5, y: 5 }).events);
+    assert.equal(chain.length, 3);
+    assert.ok(Math.abs(chain[1].startMs - (60 + 360 * Math.sqrt(0.2 / 6))) < 1e-6);
+    assert.equal(chain[2].startMs, chain[1].startMs + 50);
+    assert.ok(chain[2].startMs < 60 + 360 * Math.sqrt(2.2 / 6));
+});
+
+test("a double bomb triggers both specials in the same square ring simultaneously", () => {
+    const { engine } = fixture(11, 11, [[4, 5, "B"], [5, 5, "B"], [8, 5, "B"], [8, 7, "V"]]);
+    const { events } = engine.dispatchSwap({ x: 4, y: 5 }, { x: 5, y: 5 });
+    assert.deepEqual(schedule(events).map(e => e.startMs), [0, 75, 75]);
 });

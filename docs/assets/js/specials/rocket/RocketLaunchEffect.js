@@ -8,6 +8,12 @@ const HIT_DURATION_MS = 130;
 const CONTACT_EXTENT = 0.8;
 const easeInOut = progress => (1 - Math.cos(Math.PI * progress)) / 2;
 
+// Invert the quadratic flight curve for both contacts and edge exits.
+function travelTime(line, axis, cells) {
+    const reach = 1 + Math.max(line.to[axis] - line.origin[axis], line.origin[axis] - line.from[axis]);
+    return FLIGHT_MS * Math.sqrt(cells / reach);
+}
+
 function hitScale(progress) {
     if (progress < 1 / 3) return 1 + 0.22 * easeInOut(progress * 3);
     return 1.22 * (1 - easeInOut((progress - 1 / 3) * 1.5));
@@ -25,7 +31,21 @@ function glint(graphics, x, y, size, color, alpha) {
 
 /** Windup, travel, displacement and contact pops share one animation clock. */
 export default class RocketLaunchEffect {
-    async play(events, boardView, scene) {
+    *contacts(event) {
+        for (const line of event.lines) {
+            const horizontal = line.orientation === "horizontal";
+            const axis = horizontal ? "x" : "y";
+            const side = horizontal ? "y" : "x";
+            for (const tile of event.hitTiles) {
+                if (tile.position[side] !== line.origin[side]) continue;
+                const distance = Math.abs(tile.position[axis] - line.origin[axis]);
+                const delay = WINDUP_MS + travelTime(line, axis, Math.max(0, distance - CONTACT_EXTENT));
+                yield { ...tile, horizontal, delay };
+            }
+        }
+    }
+
+    async play(events, boardView, scene, waveEvents = events) {
         const objects = new Set();
         const savedSprites = new Map();
         const launches = [];
@@ -45,66 +65,66 @@ export default class RocketLaunchEffect {
         };
 
         try {
-            const consumedIds = new Set(events.flatMap(event =>
-                [event.sourceTileId, ...(event.consumedTileIds ?? [])]
-            ));
-            consumedIds.forEach(id => {
-                const sprite = boardView.getSprite(id);
-                if (!sprite) return;
-                remember(sprite);
-                sprite.setVisible(false);
-            });
+            const sources = new Map();
+            for (const event of events) {
+                const start = event.startMs ?? 0;
+                for (const id of [event.sourceTileId, ...(event.consumedTileIds ?? [])]) {
+                    sources.set(id, start);
+                }
+                for (const { tileId, delay, horizontal, isSpecial } of this.contacts(event)) {
+                    const at = start + delay;
+                    if (isSpecial || hits.get(tileId)?.at <= at) continue;
+                    hits.set(tileId, {
+                        tileId, at, horizontal,
+                        duration: Math.min(HIT_DURATION_MS, LAUNCH_DURATION_MS - delay)
+                    });
+                }
+            }
 
             const graphics = scene.add.graphics().setDepth(2);
             objects.add(graphics);
             const paths = events.flatMap(event => event.lines.map(line => ({ event, line })));
-            const targets = new Set(events.flatMap(event => event.hitTiles.map(tile => tile.tileId)));
+            // Yield side displacement to other effects sharing this wave.
+            const targets = new Set(waveEvents.flatMap(event =>
+                (event.type === "rocket-launch" ? event.hitTiles : event.affectedTiles ?? []).map(tile => tile.tileId)
+            ));
             paths.forEach(({ event, line }) => {
                 const horizontal = line.orientation === "horizontal";
                 const axis = horizontal ? "x" : "y";
                 const cellSize = horizontal ? boardView.tileWidth : boardView.tileHeight;
                 const origin = boardView.positionToPixel(line.origin);
                 const neighbors = event.affectedTiles.filter(tile => !targets.has(tile.tileId));
-                const reach = 1 + Math.max(line.to[axis] - line.origin[axis], line.origin[axis] - line.from[axis]);
-                // Travel is quadratic in time. Its inverse schedules contacts and
-                // lets the short arm leave early without changing its speed.
-                const timeAt = cells => FLIGHT_MS * Math.sqrt(cells / reach);
                 const directions = horizontal ? [1, -1] : [-1, 1];
                 directions.forEach((direction, index) => {
                     const endpoint = boardView.positionToPixel(direction < 0 ? line.from : line.to);
                     endpoint[axis] += direction * cellSize;
                     const length = Math.abs(endpoint[axis] - origin[axis]) / cellSize;
                     const launch = {
-                        horizontal, origin, endpoint, direction, delay: WINDUP_MS,
-                        duration: timeAt(length), primary: index === 0, sprite: null
+                        horizontal, origin, endpoint, direction, start: event.startMs ?? 0,
+                        delay: (event.startMs ?? 0) + WINDUP_MS,
+                        duration: travelTime(line, axis, length), primary: index === 0, sprite: null
                     };
                     launches.push(launch);
                     wave.addLaunch(launch, line.origin, neighbors);
-
-                    event.hitTiles.forEach(tile => {
-                        if (consumedIds.has(tile.tileId)) return;
-                        const onLine = horizontal ? tile.position.y === line.origin.y : tile.position.x === line.origin.x;
-                        const distance = (tile.position[axis] - line.origin[axis]) * direction;
-                        if (!onLine || distance < 0) return;
-                        const at = WINDUP_MS + timeAt(Math.max(0, distance - CONTACT_EXTENT));
-                        if (tile.isSpecial) return;
-                        const existing = hits.get(tile.tileId);
-                        if (existing && existing.at <= at) return;
-                        hits.set(tile.tileId, {
-                            tileId: tile.tileId, at,
-                            horizontal, duration: Math.min(HIT_DURATION_MS, LAUNCH_DURATION_MS - at)
-                        });
-                    });
                 });
             });
 
-            const duration = LAUNCH_DURATION_MS;
+            const duration = Math.max(...sources.values()) + LAUNCH_DURATION_MS;
 
             const render = elapsed => {
                 graphics.clear();
+                sources.forEach((start, id) => {
+                    if (elapsed < start) return;
+                    const sprite = boardView.getSprite(id);
+                    if (sprite) {
+                        remember(sprite);
+                        sprite.setVisible(false);
+                    }
+                    sources.delete(id);
+                });
                 launches.forEach(launch => {
                     const age = elapsed - launch.delay;
-                    if (age <= 0 && !launch.primary) return;
+                    if (elapsed < launch.start || (age <= 0 && !launch.primary)) return;
                     if (age >= launch.duration) {
                         if (launch.sprite) {
                             launch.sprite.destroy();
@@ -124,7 +144,7 @@ export default class RocketLaunchEffect {
                         sprite.setFlipY(!launch.horizontal && launch.direction > 0);
                     }
                     const progress = (Math.max(0, age) / launch.duration) ** 2;
-                    const charge = Math.min(1, elapsed / WINDUP_MS);
+                    const charge = Math.min(1, 1 + age / WINDUP_MS);
                     const squeeze = Math.sin(charge * Math.PI / 2) * Math.max(0, 1 - Math.max(0, age) / 65);
                     const stretch = Math.min(1, progress * 5);
                     const along = 1 - 0.18 * squeeze + 0.14 * stretch;

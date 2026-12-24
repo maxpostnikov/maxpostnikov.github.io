@@ -58,8 +58,21 @@ export default class PhaserBoardView {
     }
 
     async playEvents(events) {
-        for (const event of events) {
-            await this.playEvent(event);
+        for (let i = 0; i < events.length;) {
+            const event = events[i++];
+            if (event.type !== "effects") {
+                await this.playEvent(event);
+                continue;
+            }
+
+            // Chain depth describes discovery order, not animation barriers.
+            // Never look past the clear into a subsequent cascade.
+            const stages = [event.effects];
+            while (events[i]?.type === "activate" || events[i]?.type === "effects") {
+                const next = events[i++];
+                if (next.type === "effects") stages.push(next.effects);
+            }
+            await this.effectRegistry.playChain(stages, this, this.scene);
         }
     }
 

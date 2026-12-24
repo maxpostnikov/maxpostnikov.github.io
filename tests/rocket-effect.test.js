@@ -459,3 +459,28 @@ for (const orientation of ["horizontal", "vertical"]) {
         }
     }
 }
+
+test("a chained rocket stays visible until contact and launches while the first is flying", async () => {
+    const { event, board, scene, view, objects, tweens, advance, spriteAt } = fixture();
+    const position = { x: 4, y: 3 };
+    const source = spriteAt(4, 3);
+    const second = board.replaceWithSpecial("rocket", position, { orientation: "vertical" });
+    const getSprite = view.getSprite;
+    view.getSprite = id => id === second.id ? source : getSprite(id);
+    const first = board.get(event.origin).getActivationPlan({ trigger: ActivationTrigger.TAP }, board).effects[0];
+    const next = second.getActivationPlan({ trigger: ActivationTrigger.SPECIAL_CLEAR }, board).effects[0];
+    const playing = new RocketLaunchEffect().play([first, { ...next, startMs: 141 }], view, scene);
+    advance(140);
+    assert.equal(source.visible, true);
+    assert.equal(objects.length, 2);
+    advance(141);
+    assert.equal(source.visible, false);
+    assert.deepEqual(objects.map(o => o.frame), [7, 7, 8]);
+    assert.ok(objects.every(o => !o.destroyed));
+    advance(500);
+    assert.ok(objects.some(o => o.frame === 8 && !o.destroyed));
+    assert.equal(tweens[0].config.duration, 641);
+    advance(641);
+    await playing;
+    assert.ok(objects.every(o => o.destroyed));
+});

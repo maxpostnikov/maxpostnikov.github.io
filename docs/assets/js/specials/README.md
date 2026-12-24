@@ -21,8 +21,11 @@ must not add type-specific branches to `BoardModel`, `ResolutionEngine`, or
    independently.
 4. If the activation emits visual effects, create an effect player implementing
    `async play(events, boardView, scene)`. Players receive same-type events as a
-   batch for each chain depth. All chain stages play before clearing, gravity,
-   and refill; each special activates once and each tile clears once per wave.
+   batch. Players implementing `contacts(event)` yield `{ tileId, delay }` in
+   milliseconds. For a chain of these players the registry computes each
+   source's earliest hit across all paths and passes `startMs` relative to the
+   wave start. The optional fourth argument contains all effects in that wave.
+   Other players retain sequential stages. Gravity and refill wait for all players.
    Effects must list all displaced tiles in `affectedTiles` so column locking
    includes their visual reach. Actions whose full chain overlaps a busy column
    are rejected without mutation; the player can retry after it unlocks.
@@ -45,8 +48,9 @@ cascades use the first intersection in analyzer order. Creation precedes gravity
 A bomb is not a color wildcard. A tap on release, a swap with an adjacent tile,
 or another special's clear activates a 5×5 square centered on the bomb. Swapping
 two bombs consumes them in one 9×9 blast centered on the swap destination. Bombs
-caught by either blast trigger ordinary 5×5 explosions in successive chain
-stages, with no gravity or refill between them. Footprints include diagonal
+caught by either blast trigger ordinary 5×5 explosions on contact. Each square
+ring reaches its targets 25 ms after the preceding ring. The outer two rings
+only displace tiles. Footprints include diagonal
 corners and clip at board edges. Newly created bombs survive their creation wave.
 
 ## Rocket rules
@@ -73,7 +77,7 @@ finishes in 500 ms. After a 60 ms windup, the two halves accelerate together
 from a gold ring. The longer arm flies for 360 ms. The shorter one exits early.
 Contact times use the inverse of the flight curve. Ordinary gems pop with two
 glints over up to 130 ms and stay hidden until cleanup. Overlapping paths use
-the first contact. Hit specials remain visible for their own chain stage.
+the first contact. Hit specials activate on the same contact curve as ordinary gem pops.
 Only off-path gems move sideways, by up to 18% of a cell, tapering across three
 neighboring rows or columns.
 Overlapping wakes use the strongest push rather than adding their displacement.

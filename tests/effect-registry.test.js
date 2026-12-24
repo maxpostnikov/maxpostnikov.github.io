@@ -26,3 +26,36 @@ test("groups generic effect events by type and awaits each player", async () => 
     assert.equal(calls[0].boardView, boardView);
     assert.equal(calls[0].scene, scene);
 });
+
+test("the view overlaps chain stages and waits for every player before clearing", async () => {
+    const { default: PhaserBoardView } = await import("../docs/assets/js/view/PhaserBoardView.js");
+    const registry = new EffectRegistry();
+    const calls = [];
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    registry.register("first", {
+        contacts: () => [{ tileId: "b", delay: 42 }],
+        play: async ([event]) => {
+            calls.push(event.startMs);
+            await pending;
+        }
+    });
+    registry.register("second", {
+        contacts: () => [],
+        play: async ([event]) => calls.push(event.startMs)
+    });
+    const view = Object.create(PhaserBoardView.prototype);
+    view.effectRegistry = registry;
+    view.clearTiles = async () => calls.push("clear");
+    const playback = view.playEvents([
+        { type: "effects", effects: [{ type: "first", sourceTileId: "a" }] },
+        { type: "activate" },
+        { type: "effects", effects: [{ type: "second", sourceTileId: "b" }] },
+        { type: "clear", tiles: [] }
+    ]);
+    await Promise.resolve();
+    assert.deepEqual(calls, [0, 42]);
+    finish();
+    await playback;
+    assert.deepEqual(calls, [0, 42, "clear"]);
+});

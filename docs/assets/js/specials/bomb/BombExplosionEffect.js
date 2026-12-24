@@ -1,54 +1,84 @@
-/** Plays batched bomb displacement and camera-shader effects. */
+const RING_MS = 25;
+const PULSE_MS = 200;
+
+function ring(origin, position) {
+    return Math.max(Math.abs(position.x - origin.x), Math.abs(position.y - origin.y));
+}
+
+/** Each blast expands one square ring at a time, including diagonal contacts. */
 export default class BombExplosionEffect {
-    async play(events, boardView, scene) {
-        const affectedTiles = new Map();
-
-        events.forEach(event => {
-            event.affectedTiles.forEach(tile => {
-                affectedTiles.set(tile.tileId, tile);
-            });
-        });
-
-        this.startShader(events[0]?.origin, boardView, scene);
-
-        const tweens = [];
-        affectedTiles.forEach(tile => {
-            const sprite = boardView.getSprite(tile.tileId);
-            if (!sprite) return;
-
-            const offset = this.calculateOffset(tile.position, events);
-            if (Math.abs(offset.x) <= 0.1 && Math.abs(offset.y) <= 0.1) return;
-
-            tweens.push(boardView.tween({
-                targets: sprite,
-                x: sprite.x + offset.x,
-                y: sprite.y + offset.y,
-                duration: 100,
-                yoyo: true,
-                ease: "Cubic.easeOut"
-            }));
-        });
-
-        await Promise.all(tweens);
+    *contacts(event) {
+        for (const tile of event.affectedTiles) {
+            const distance = ring(event.origin, tile.position);
+            if (distance <= event.radius) yield { tileId: tile.tileId, delay: distance * RING_MS };
+        }
     }
 
-    calculateOffset(position, events) {
-        let totalX = 0;
-        let totalY = 0;
+    async play(events, boardView, scene, waveEvents = events) {
+        const fixed = new Set(waveEvents.flatMap(event => [
+            event.sourceTileId, ...(event.hitTiles ?? []).map(tile => tile.tileId)
+        ]));
+        const motions = new Map();
+        const blasts = events.map(event => ({
+            event, start: event.startMs ?? 0, center: boardView.positionToPixel(event.origin)
+        }));
+        let duration = 0;
+        for (const { event, start } of blasts) {
+            duration = Math.max(duration, start + PULSE_MS);
+            for (const { tileId, position } of event.affectedTiles) {
+                if (fixed.has(tileId)) continue;
+                const sprite = boardView.getSprite(tileId);
+                if (!sprite) continue;
+                const distance = ring(event.origin, position);
+                const at = start + distance * RING_MS;
+                const dx = position.x - event.origin.x;
+                const dy = position.y - event.origin.y;
+                const force = Math.pow(2.5, 5 - distance) * event.radius / Math.hypot(dx, dy);
+                if (!motions.has(sprite)) motions.set(sprite, { x: sprite.x, y: sprite.y, pulses: [] });
+                motions.get(sprite).pulses.push({ at, x: dx * force, y: dy * force });
+                duration = Math.max(duration, at + PULSE_MS);
+            }
+        }
 
-        events.forEach(({ origin, radius = 2 }) => {
-            const dx = position.x - origin.x;
-            const dy = position.y - origin.y;
-            const distance = Math.max(Math.abs(dx), Math.abs(dy));
-            if (distance > radius + 2 || distance === 0) return;
-
-            const length = Math.sqrt(dx * dx + dy * dy);
-            const force = Math.pow(2.5, 5 - distance) * radius;
-            totalX += (dx / length) * force;
-            totalY += (dy / length) * force;
-        });
-
-        return { x: totalX, y: totalY };
+        const graphics = scene.add.graphics().setDepth(2);
+        const clock = { elapsed: 0 };
+        const render = () => {
+            graphics.clear();
+            for (const blast of blasts) {
+                const age = clock.elapsed - blast.start;
+                if (age < 0 || age >= PULSE_MS) continue;
+                if (!blast.started) {
+                    blast.started = true;
+                    this.startShader(blast.event.origin, boardView, scene);
+                }
+                // The camera shader has a single center. Keep each simultaneous
+                // detonation visible even when another takes over the shader.
+                const t = age / PULSE_MS;
+                graphics.fillStyle(0xffdf8c, (1 - t) ** 2);
+                graphics.fillCircle(blast.center.x, blast.center.y, 24 + 44 * t);
+            }
+            motions.forEach(({ x, y, pulses }, sprite) => {
+                if (!sprite.scene) return;
+                sprite.x = x;
+                sprite.y = y;
+                for (const pulse of pulses) {
+                    const t = (clock.elapsed - pulse.at) / PULSE_MS;
+                    if (t <= 0 || t >= 1) continue;
+                    const strength = 1 - Math.abs(2 * t - 1) ** 3;
+                    sprite.x += pulse.x * strength;
+                    sprite.y += pulse.y * strength;
+                }
+            });
+        };
+        try {
+            render();
+            await boardView.tween({ targets: clock, elapsed: duration, duration, onUpdate: render });
+        } finally {
+            graphics.destroy();
+            motions.forEach(({ x, y }, sprite) => {
+                if (sprite.scene) sprite.setPosition(x, y);
+            });
+        }
     }
 
     startShader(origin, boardView, scene) {
