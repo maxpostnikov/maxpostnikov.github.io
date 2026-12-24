@@ -70,6 +70,48 @@ test("a match waits for a neighboring coin's column to unlock", () => {
     assert.equal(engine.coins, 1);
 });
 
+test("a deferred coin match does not veto an independent swap", () => {
+    const engine = game([
+        [1, 0, 3, 2, 4, 5],
+        ["C", 0, 4, 3, 2, 2],
+        [2, 0, 5, 2, 1, 3]
+    ]);
+    const held = engine.board.getAllTiles().filter(tile => tile.position.x < 2);
+    const result = engine.dispatchSwap({ x: 3, y: 0 }, { x: 3, y: 1 }, {
+        blockedColumns: new Set([0])
+    });
+    assert.equal(result.accepted, true);
+    assert.deepEqual(result.events.find(e => e.type === "clear").tiles.map(t => t.position.x), [3, 4, 5]);
+    for (const tile of held) assert.equal(engine.board.getById(tile.id), tile);
+    assert.equal(engine.coins, 0);
+    engine.resolveCurrentMatches();
+    assert.equal(engine.coins, 1);
+});
+
+test("an independent match cannot validate a swap whose own match is deferred", () => {
+    const engine = game([
+        [1, 0, 3, 2, 4, 5],
+        ["C", 4, 0, 2, 1, 2],
+        [2, 0, 5, 2, 1, 3]
+    ]);
+    const before = engine.board.getAllTiles().map(tile => tile.snapshot());
+    const result = engine.dispatchSwap({ x: 1, y: 1 }, { x: 2, y: 1 }, {
+        blockedColumns: new Set([0])
+    });
+    assert.equal(result.accepted, false);
+    assert.deepEqual(engine.board.getAllTiles().map(tile => tile.snapshot()), before);
+    assert.equal(engine.coins, 0);
+});
+
+test("a second match sharing gravity with a deferred match also waits", () => {
+    const engine = game([
+        ["C", 0, 0, 0],
+        [2, 4, 5, 3],
+        [1, 2, 2, 2]
+    ]);
+    assert.deepEqual(engine.resolveCurrentMatches({ blockedColumns: new Set([0]) }), []);
+});
+
 test("a coin hit by a rocket and its chained bomb scores only once", () => {
     const engine = game([["H", "C", "B", 3]]);
     const result = engine.dispatchTap({ x: 0, y: 0 });

@@ -218,6 +218,31 @@ export default class ResolutionEngine {
         return events;
     }
 
+    playableClusters(clusters, context) {
+        if (!context.blockedColumns?.size || clusters.length < 2) return clusters;
+
+        // Include neighboring coins and chain targets before mutating the board.
+        // Shared gravity makes every cluster using a deferred column dependent too.
+        const deferred = new Set(context.blockedColumns);
+        const footprints = clusters.map(cluster => {
+            const { events } = this.planWave({
+                initialTiles: cluster.tiles, seedActivations: [], context
+            });
+            return [...collectEventColumns(events)];
+        });
+        let previousSize;
+        do {
+            previousSize = deferred.size;
+            for (const columns of footprints) {
+                if (columns.some(x => deferred.has(x))) {
+                    columns.forEach(x => deferred.add(x));
+                }
+            }
+        } while (deferred.size !== previousSize);
+
+        return clusters.filter((_, i) => !footprints[i].some(x => deferred.has(x)));
+    }
+
     resolveMatchCascades(initialAnalysis, context) {
         const events = [];
         let analysis = initialAnalysis;
@@ -238,7 +263,14 @@ export default class ResolutionEngine {
             const initialTiles = new Map();
             const spawnCandidates = [];
 
-            analysis.clusters.forEach(cluster => {
+            const clusters = this.playableClusters(analysis.clusters, matchContext);
+            if (!clusters.length) break;
+            // An unrelated playable match must never commit a blocked swap.
+            if (cascadeDepth === 0 && context.swap && !clusters.some(cluster =>
+                cluster.tiles.some(tile => tile.id === context.swap.tileAId || tile.id === context.swap.tileBId)
+            )) break;
+
+            clusters.forEach(cluster => {
                 cluster.tiles.forEach(tile => initialTiles.set(tile.id, tile));
                 const candidate = this.specialTileRegistry.evaluateCreation(
                     cluster,

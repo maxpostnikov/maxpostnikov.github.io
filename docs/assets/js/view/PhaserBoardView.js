@@ -135,7 +135,18 @@ export default class PhaserBoardView {
         for (let i = 0; i < events.length;) {
             const event = events[i++];
             if (event.type !== "effects") {
-                await this.playEvent(event);
+                if (event.type === "spawn-special" || event.type === "drop") {
+                    // Spawn creates sprites synchronously. Scale and position can
+                    // animate together, and refills follow the same fall curve.
+                    const landing = [this.playEvent(event)];
+                    if (event.type === "spawn-special" && events[i]?.type === "drop") {
+                        landing.push(this.playEvent(events[i++]));
+                    }
+                    if (events[i]?.type === "refill") landing.push(this.playEvent(events[i++]));
+                    await Promise.all(landing);
+                } else {
+                    await this.playEvent(event);
+                }
                 onProgress?.(i);
                 continue;
             }

@@ -350,6 +350,14 @@ class Scene1 extends Phaser.Scene {
             if (!finished.size) return;
             this.columnLocks.unlock(finished);
             this.events.emit("columns-unlocked", finished);
+            if (remaining.size && !this.pendingBoardCheck) {
+                // Combine simultaneous releases and scan against the latest lock set.
+                this.pendingBoardCheck = true;
+                this.pendingBoardCheckTrigger = "column-unlock";
+                queueMicrotask(() => {
+                    if (this.pendingBoardCheck) void this.flushPendingWork();
+                });
+            }
         };
 
         try {
@@ -398,12 +406,9 @@ class Scene1 extends Phaser.Scene {
                     });
 
                     if (events.length > 0) {
-                        await this.playResolutionEvents(events, {
-                            requestBoardCheck: false
-                        });
-                        this.pendingBoardCheck = true;
-                        this.pendingBoardCheckTrigger = "cascade";
-                        continue;
+                        // Playback locks its columns synchronously. Let other unlocks
+                        // start independent matches while this animation is running.
+                        void this.playResolutionEvents(events);
                     }
                 }
 

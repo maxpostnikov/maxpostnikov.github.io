@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { before } from "node:test";
 import { EventEmitter } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import ColumnLockManager from "../docs/assets/js/model/ColumnLockManager.js";
@@ -201,6 +202,98 @@ test("a settled rocket column can be reused while a narrower cascade is playing"
     secondRocket.resolve();
     await second;
     assert.equal(scene.columnLocks.hasAny(), false);
+});
+
+test("drop and refill start together and report progress only after both land", async () => {
+    const drop = Promise.withResolvers();
+    const refill = Promise.withResolvers();
+    const calls = [];
+    const view = Object.create(PhaserBoardView.prototype);
+    view.moveSprites = () => { calls.push("drop"); return drop.promise; };
+    view.refillTiles = () => { calls.push("refill"); return refill.promise; };
+    view.clearTiles = () => calls.push("clear");
+    const playback = view.playEvents([
+        { type: "drop" }, { type: "refill" }, { type: "clear" }
+    ], count => calls.push(count));
+    assert.deepEqual(calls, ["drop", "refill"]);
+    refill.resolve();
+    await setImmediate();
+    assert.deepEqual(calls, ["drop", "refill"]);
+    drop.resolve();
+    await playback;
+    assert.deepEqual(calls, ["drop", "refill", 2, "clear", 3]);
+});
+
+test("a new special exists before gravity starts and stays locked while growing", async () => {
+    const view = Object.create(PhaserBoardView.prototype);
+    const growth = Promise.withResolvers();
+    const sprite = {};
+    const tweens = [];
+    view.sprites = new Map();
+    view.createSprite = tile => {
+        view.sprites.set(tile.id, sprite);
+        return sprite;
+    };
+    view.tileWidth = view.tileHeight = 80;
+    view.tileScale = 80 / 256;
+    view.tween = config => {
+        tweens.push(config);
+        if (config.scale) return growth.promise;
+    };
+    const progress = [];
+    const playback = view.playEvents([
+        { type: "spawn-special", tiles: [{ id: 1 }] },
+        { type: "drop", moves: [{ tileId: 1, to: { x: 0, y: 1 } }] }
+    ], count => progress.push(count));
+    await setImmediate();
+    assert.deepEqual(tweens.map(tween => tween.targets), [sprite, sprite]);
+    assert.equal(tweens[1].y, 120);
+    assert.deepEqual(progress, []);
+    growth.resolve();
+    await playback;
+    assert.deepEqual(progress, [2]);
+});
+
+test("partial unlock during automatic playback starts a deferred coin match immediately", async () => {
+    const { scene } = sceneFixture([
+        [1, 0, "C", 2],
+        [2, 0, 1, 3],
+        [1, 0, 2, 4]
+    ]);
+    scene.events = new EventEmitter();
+    scene.activeResolutions = 0;
+    const engine = new ResolutionEngine({
+        board: scene.board,
+        specialTileRegistry: scene.board.specialTileRegistry,
+        matchAnalyzer: new MatchAnalyzer()
+    });
+    const checks = [];
+    scene.resolutionEngine = {
+        resolveCurrentMatches(context) {
+            checks.push(context.blockedColumns);
+            if (checks.length === 1) return [2, 3].map(x => ({
+                type: "refill", tiles: [{ tile: { position: { x, y: 0 } } }]
+            }));
+            return engine.resolveCurrentMatches(context);
+        }
+    };
+    const animations = [];
+    scene.boardView.playEvents = (events, progress) => new Promise(resolve => {
+        animations.push({ progress, resolve });
+    });
+    scene.requestBoardCheck("initial");
+    animations[0].progress(1);
+    await Promise.resolve();
+    assert.deepEqual(checks, [new Set(), new Set([3])]);
+    assert.equal(engine.coins, 1);
+    assert.equal(scene.activeResolutions, 2);
+    animations[1].resolve();
+    await Promise.resolve();
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([3]));
+    animations[0].resolve();
+    await Promise.resolve();
+    assert.equal(scene.columnLocks.hasAny(), false);
+    assert.equal(scene.activeResolutions, 0);
 });
 
 test("a queued resize and board check wait for the last concurrent action", async () => {
