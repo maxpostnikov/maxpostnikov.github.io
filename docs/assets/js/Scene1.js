@@ -326,6 +326,7 @@ class Scene1 extends Phaser.Scene {
 
         const columns = collectEventColumns(events);
         this.columnLocks.lock(columns);
+        this.events.emit("columns-locked", columns);
         this.activeResolutions++;
 
         const selectedTile = this.board.getById(this.boardView.selectedTileId);

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { EventEmitter } from "node:events";
+import BombExplosionEffect from "../docs/assets/js/specials/bomb/BombExplosionEffect.js";
 import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import { ActivationTrigger } from "../docs/assets/js/model/Tile.js";
@@ -284,7 +286,6 @@ test("ordinary generic clears can trigger bombs through the same chain resolver"
 for (const [name, action, bombs, blocked] of [
     ["source", "tap", [[2, 5]], 2],
     ["blast", "tap", [[2, 5]], 4],
-    ["visual displacement", "tap", [[2, 5]], 6],
     ["distant chain", "tap", [[2, 5], [4, 5], [6, 5]], 8],
     ["swapped bomb chain", "swap", [[2, 5], [5, 5]], 7],
     ["combo reach", "swap", [[2, 5], [3, 5]], 7]
@@ -321,4 +322,68 @@ test("normal taps and nonadjacent bomb swaps have no effect", () => {
     assert.deepEqual(engine.dispatchTap({ x: 0, y: 0 }), { accepted: false, events: [] });
     assert.deepEqual(engine.dispatchSwap({ x: 3, y: 3 }, { x: 5, y: 3 }), { accepted: false, events: [] });
     assert.deepEqual(board.getAllTiles().map(tile => tile.snapshot()), before);
+});
+
+for (const combo of [false, true]) {
+    const width = combo ? 9 : 5;
+    test(`a ${width}-column blast allows a second bomb in the next disjoint range`, () => {
+        const center = Math.floor(width / 2);
+        const bombs = [[center, 2], [width + 2, 2]];
+        if (combo) bombs.push([center - 1, 2]);
+        const { board, engine } = fixture(5, width + 5, bombs);
+        // Replace each cleared column with its original pattern to avoid cascades.
+        let draw = 0;
+        board.random = () => {
+            const index = draw++;
+            return (Math.floor(index / 5) + 2 * (index % 5)) % 6 / 6;
+        };
+        const target = { x: center, y: 2 };
+        const first = combo ? engine.dispatchSwap({ x: center - 1, y: 2 }, target)
+            : engine.dispatchTap(target);
+        assert.ok(first.accepted);
+        const blockedColumns = collectEventColumns(first.events);
+        assert.deepEqual(blockedColumns, new Set(Array.from({ length: width }, (_, i) => i)));
+        const second = engine.dispatchTap({ x: width + 2, y: 2 }, { blockedColumns });
+        assert.ok(second.accepted);
+        assert.deepEqual(collectEventColumns(second.events),
+            new Set(Array.from({ length: 5 }, (_, i) => width + i)));
+    });
+}
+
+test("bomb pulses skip busy columns and release neighbors when a swap starts", async () => {
+    const { board } = fixture(9, 9, [[4, 4]]);
+    const event = board.get({ x: 4, y: 4 }).getActivationPlan({ trigger: ActivationTrigger.TAP }, board).effects[0];
+    const sprites = new Map(board.getAllTiles().map(tile => [tile.id, {
+        scene: {}, x: tile.position.x * 80, y: tile.position.y * 80
+    }]));
+    const scene = {
+        events: new EventEmitter(),
+        columnLocks: { isLocked: x => x >= 2 && x <= 7 },
+        cameras: { main: { getPostPipeline: () => null } },
+        add: { graphics: () => ({
+            setDepth() { return this; }, clear() {}, fillStyle() {}, fillCircle() {}, destroy() {}
+        }) }
+    };
+    const free = sprites.get(board.get({ x: 1, y: 4 }).id);
+    const busy = sprites.get(board.get({ x: 7, y: 4 }).id);
+    const hit = sprites.get(board.get({ x: 5, y: 4 }).id);
+    await new BombExplosionEffect().play([event], {
+        getSprite: id => sprites.get(id),
+        positionToPixel: position => position,
+        tween({ targets, onUpdate }) {
+            targets.elapsed = 150;
+            onUpdate();
+            assert.ok(hit.x > 400);
+            assert.equal(busy.x, 560);
+            assert.ok(free.x < 80);
+            scene.events.emit("columns-locked", new Set([1]));
+            assert.equal(free.x, 80);
+            free.x = 100;
+            onUpdate();
+            assert.equal(free.x, 100);
+        }
+    }, scene);
+    assert.equal(free.x, 100);
+    assert.equal(hit.x, 400);
+    assert.equal(scene.events.listenerCount("columns-locked"), 0);
 });

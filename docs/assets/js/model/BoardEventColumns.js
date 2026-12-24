@@ -19,7 +19,8 @@ export function collectEventColumns(events) {
 
         (event.effects ?? []).forEach(effect => {
             addPosition(columns, effect.origin);
-            (effect.affectedTiles ?? []).forEach(tile => {
+            // Effects with interruptible side motion only reserve direct hits.
+            (effect.hitTiles ?? effect.affectedTiles ?? []).forEach(tile => {
                 addPosition(columns, tile.position);
             });
         });

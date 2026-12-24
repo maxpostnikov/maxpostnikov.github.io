@@ -484,3 +484,23 @@ test("a chained rocket stays visible until contact and launches while the first 
     await playing;
     assert.ok(objects.every(o => o.destroyed));
 });
+
+test("vertical wakes skip busy columns and yield displaced sprites before a new move", async () => {
+    const { event, scene, view, advance, spriteAt } = fixture("vertical");
+    scene.columnLocks = { isLocked: x => x === 2 || x === 3 };
+    const busy = spriteAt(2, 3);
+    const free = spriteAt(4, 3);
+    const playing = new RocketLaunchEffect().play([event], view, scene);
+    advance(220);
+    assert.equal(busy.x, 200);
+    assert.ok(free.x > 360);
+    scene.events.emit("columns-locked", new Set([4]));
+    assert.equal(free.x, 360);
+    free.x = 385;
+    advance(260);
+    assert.equal(free.x, 385);
+    advance(500);
+    await playing;
+    assert.equal(free.x, 385);
+    assert.equal(scene.events.listenerCount("columns-locked"), 0);
+});

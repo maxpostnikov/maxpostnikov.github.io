@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test, { before } from "node:test";
+import { EventEmitter } from "node:events";
+import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
+import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import ColumnLockManager from "../docs/assets/js/model/ColumnLockManager.js";
 import { createBoardFromRows } from "./helpers.js";
 
@@ -155,4 +158,32 @@ test("three reverted swaps trigger a hint after playback and success resets the 
     scene.resolutionEngine.dispatchSwap = () => ({ accepted: true, events: [] });
     await swap();
     assert.equal(scene.wrongSwaps, 0);
+});
+
+test("tapping adjacent vertical rockets starts both animations before either finishes", async () => {
+    const { scene } = sceneFixture([["V", "V"], [1, 2]]);
+    scene.events = new EventEmitter();
+    scene.activeResolutions = 0;
+    scene.resolutionEngine = new ResolutionEngine({
+        board: scene.board,
+        specialTileRegistry: scene.board.specialTileRegistry,
+        matchAnalyzer: new MatchAnalyzer()
+    });
+    const finish = [];
+    scene.boardView.playEvents = () => new Promise(resolve => finish.push(resolve));
+    const actions = [];
+    scene.runTap = position => actions.push(Scene1.prototype.runTap.call(scene, position));
+
+    for (const x of [40, 120]) {
+        scene.handlePointerDown({ id: 0, x, y: 40, time: 0 });
+        scene.handlePointerUp({ id: 0, x, y: 40, time: 50 });
+    }
+    assert.equal(scene.activeResolutions, 2);
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0, 1]));
+    finish[1]();
+    await actions[1];
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0]));
+    finish[0]();
+    await actions[0];
+    assert.equal(scene.columnLocks.hasAny(), false);
 });

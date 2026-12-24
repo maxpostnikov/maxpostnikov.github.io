@@ -1,3 +1,4 @@
+import SpriteDisplacements from "../../effects/SpriteDisplacements.js";
 import { WAVE_DEPTH, WAVE_PUSH, waveStrength } from "./RocketWaveProfile.js";
 
 /** One continuous wake per projectile, restored before that projectile exits. */
@@ -5,7 +6,8 @@ export default class RocketImpactWave {
     constructor(boardView, scene) {
         this.boardView = boardView;
         this.launches = [];
-        this.displaced = new Map();
+        this.displaced = new SpriteDisplacements(scene);
+        this.scene = scene;
         this.channel = {};
         const pipeline = scene.cameras?.main?.getPostPipeline?.("RocketWavePipeline");
         this.pipeline = Array.isArray(pipeline) ? pipeline[0] : pipeline;
@@ -14,7 +16,11 @@ export default class RocketImpactWave {
     addLaunch(launch, origin, affectedTiles) {
         const axis = launch.horizontal ? "x" : "y";
         const side = launch.horizontal ? "y" : "x";
-        const neighbors = affectedTiles.map(tile => ({
+        // Horizontal launches already own every column. Vertical ones can
+        // start while another resolution is playing beside them.
+        const neighbors = affectedTiles.filter(tile =>
+            launch.horizontal || !this.scene.columnLocks?.isLocked(tile.position.x)
+        ).map(tile => ({
             ...tile,
             distance: (tile.position[axis] - origin[axis]) * launch.direction,
             side: tile.position[side] - origin[side]
@@ -41,9 +47,7 @@ export default class RocketImpactWave {
                 const strength = waveStrength(tile.distance, Math.abs(tile.side), head, length);
                 const sprite = this.boardView.getSprite(tile.tileId);
                 if (!strength || !sprite?.visible) return;
-                if (!this.displaced.has(sprite)) {
-                    this.displaced.set(sprite, this.boardView.positionToPixel(tile.position));
-                }
+                if (!this.displaced.claim(sprite, tile.position.x)) return;
                 const offset = offsets.get(sprite) ?? { x: 0, y: 0 };
                 const sideAxis = launch.horizontal ? "y" : "x";
                 const cellSize = launch.horizontal ? this.boardView.tileHeight : this.boardView.tileWidth;
@@ -53,7 +57,7 @@ export default class RocketImpactWave {
                 offsets.set(sprite, offset);
             });
         });
-        this.displaced.forEach((origin, sprite) => {
+        this.displaced.origins.forEach((origin, sprite) => {
             if (!sprite.scene) return;
             const offset = offsets.get(sprite) ?? { x: 0, y: 0 };
             const maxX = this.boardView.tileWidth * WAVE_PUSH;
@@ -65,12 +69,7 @@ export default class RocketImpactWave {
     }
 
     finish() {
-        this.displaced.forEach((origin, sprite) => {
-            if (!sprite.scene) return;
-            sprite.x = origin.x;
-            sprite.y = origin.y;
-        });
+        this.displaced.finish();
         this.pipeline?.clearTrails(this.channel);
-        this.displaced.clear();
     }
 }

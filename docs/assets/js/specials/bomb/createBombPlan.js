@@ -1,6 +1,7 @@
 /** Square blast footprint, including the source, plus nearby visual displacement. */
 export default function createBombPlan({ sourceTileId, origin, radius = 2 }, board) {
     const targets = [];
+    const hitTiles = [];
     const affectedTiles = [];
     const effectRadius = radius + 2;
 
@@ -11,10 +12,12 @@ export default function createBombPlan({ sourceTileId, origin, radius = 2 }, boa
             if (!tile) continue;
 
             const distance = Math.max(Math.abs(dx), Math.abs(dy));
-            if (distance <= radius) targets.push(position);
-            if (distance > 0) {
-                affectedTiles.push({ tileId: tile.id, position: { ...position } });
+            const snapshot = { tileId: tile.id, position };
+            if (distance <= radius) {
+                targets.push(position);
+                hitTiles.push(snapshot);
             }
+            if (distance > 0) affectedTiles.push(snapshot);
         }
     }
 
@@ -26,6 +29,7 @@ export default function createBombPlan({ sourceTileId, origin, radius = 2 }, boa
             sourceTileId,
             origin: { ...origin },
             radius,
+            hitTiles,
             affectedTiles
         }]
     };

@@ -263,11 +263,9 @@ test("a combo hit triggers ordinary specials without making another combo", () =
 
 for (const [name, specials, action, blocked] of [
     ["source", [[2, 4, "V"]], "tap", 2],
-    ["side wave", [[2, 4, "V"]], "tap", 3],
-    ["deep tail", [[2, 4, "V"]], "tap", 5],
     ["horizontal reach", [[2, 4, "H"]], "tap", 10],
     ["mixed chain", [[2, 4, "V"], [2, 1, "H"]], "tap", 10],
-    ["bomb displacement", [[2, 4, "V"], [2, 1, "B"]], "tap", 6],
+    ["bomb blast", [[2, 4, "V"], [2, 1, "B"]], "tap", 4],
     ["swapped reach", [[2, 4, "H"]], "swap", 10],
     ["rocket combo", [[2, 4, "H"], [3, 4, "V"]], "swap", 10],
     ["bomb combo", [[2, 4, "V"], [3, 4, "B"]], "swap", 10]
@@ -288,17 +286,24 @@ for (const [name, specials, action, blocked] of [
     });
 }
 
-test("vertical launches leave unrelated locked columns untouched and playable", () => {
-    const { board, engine } = fixture(9, 13, [[2, 4, "V"], [10, 4, "V"]]);
-    const before = board.getAllTiles().filter(tile => tile.position.x !== 2).map(tile => tile.snapshot());
-    const first = engine.dispatchTap({ x: 2, y: 4 }, { blockedColumns: new Set([10]) });
-    assert.equal(first.accepted, true);
-    assert.deepEqual([...collectEventColumns(first.events)].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
-    assert.deepEqual(board.getAllTiles().filter(tile => tile.position.x !== 2).map(tile => tile.snapshot()), before);
-    const second = engine.dispatchTap({ x: 10, y: 4 }, { blockedColumns: collectEventColumns(first.events) });
-    assert.equal(second.accepted, true);
-    assert.deepEqual([...collectEventColumns(second.events)].sort((a, b) => a - b), [7, 8, 9, 10, 11, 12]);
-});
+for (const x of [3, 5, 6, 8, 10]) {
+    test(`vertical rockets in columns 2 and ${x} can launch concurrently`, () => {
+        const { board, engine } = fixture(9, 13, [[2, 4, "V"], [x, 4, "V"]]);
+        // Keep refills free of horizontal cascades.
+        let row = 0;
+        board.random = () => ((2 + 2 * (row++ % 9)) % 6) / 6;
+        const first = engine.dispatchTap({ x: 2, y: 4 });
+        assert.equal(first.accepted, true);
+        const blockedColumns = collectEventColumns(first.events);
+        assert.deepEqual([...blockedColumns], [2]);
+        const before = board.getAllTiles().filter(tile => tile.position.x === 2);
+        board.random = () => ((x + 2 * (row++ % 9)) % 6) / 6;
+        const second = engine.dispatchTap({ x, y: 4 }, { blockedColumns });
+        assert.equal(second.accepted, true);
+        assert.deepEqual([...collectEventColumns(second.events)], [x]);
+        for (const tile of before) assert.equal(board.get(tile.position), tile);
+    });
+}
 
 test("generic clears trigger rockets using the shared chain resolver", () => {
     const { board, engine } = fixture(7, 7, [[3, 3, "V"]]);

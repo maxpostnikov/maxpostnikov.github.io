@@ -1,3 +1,5 @@
+import SpriteDisplacements from "../../effects/SpriteDisplacements.js";
+
 const RING_MS = 25;
 const PULSE_MS = 200;
 
@@ -8,17 +10,19 @@ function ring(origin, position) {
 /** Each blast expands one square ring at a time, including diagonal contacts. */
 export default class BombExplosionEffect {
     *contacts(event) {
-        for (const tile of event.affectedTiles) {
+        for (const tile of event.hitTiles) {
             const distance = ring(event.origin, tile.position);
-            if (distance <= event.radius) yield { tileId: tile.tileId, delay: distance * RING_MS };
+            if (distance > 0) yield { tileId: tile.tileId, delay: distance * RING_MS };
         }
     }
 
     async play(events, boardView, scene, waveEvents = events) {
         const fixed = new Set(waveEvents.flatMap(event => [
-            event.sourceTileId, ...(event.hitTiles ?? []).map(tile => tile.tileId)
+            event.sourceTileId,
+            ...(event.type === "rocket-launch" ? event.hitTiles : []).map(tile => tile.tileId)
         ]));
-        const motions = new Map();
+        const blastColumns = new Set(events.flatMap(event => event.hitTiles.map(tile => tile.position.x)));
+        const motions = new SpriteDisplacements(scene);
         const blasts = events.map(event => ({
             event, start: event.startMs ?? 0, center: boardView.positionToPixel(event.origin)
         }));
@@ -29,13 +33,16 @@ export default class BombExplosionEffect {
                 if (fixed.has(tileId)) continue;
                 const sprite = boardView.getSprite(tileId);
                 if (!sprite) continue;
+                if (!blastColumns.has(position.x) && scene.columnLocks?.isLocked(position.x)) continue;
+                const motion = motions.claim(sprite, position.x);
+                if (!motion) continue;
                 const distance = ring(event.origin, position);
                 const at = start + distance * RING_MS;
                 const dx = position.x - event.origin.x;
                 const dy = position.y - event.origin.y;
                 const force = Math.pow(2.5, 5 - distance) * event.radius / Math.hypot(dx, dy);
-                if (!motions.has(sprite)) motions.set(sprite, { x: sprite.x, y: sprite.y, pulses: [] });
-                motions.get(sprite).pulses.push({ at, x: dx * force, y: dy * force });
+                motion.pulses ??= [];
+                motion.pulses.push({ at, x: dx * force, y: dy * force });
                 duration = Math.max(duration, at + PULSE_MS);
             }
         }
@@ -57,7 +64,7 @@ export default class BombExplosionEffect {
                 graphics.fillStyle(0xffdf8c, (1 - t) ** 2);
                 graphics.fillCircle(blast.center.x, blast.center.y, 24 + 44 * t);
             }
-            motions.forEach(({ x, y, pulses }, sprite) => {
+            motions.origins.forEach(({ x, y, pulses }, sprite) => {
                 if (!sprite.scene) return;
                 sprite.x = x;
                 sprite.y = y;
@@ -75,9 +82,7 @@ export default class BombExplosionEffect {
             await boardView.tween({ targets: clock, elapsed: duration, duration, onUpdate: render });
         } finally {
             graphics.destroy();
-            motions.forEach(({ x, y }, sprite) => {
-                if (sprite.scene) sprite.setPosition(x, y);
-            });
+            motions.finish();
         }
     }
 

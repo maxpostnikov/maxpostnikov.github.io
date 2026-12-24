@@ -26,9 +26,10 @@ must not add type-specific branches to `BoardModel`, `ResolutionEngine`, or
    source's earliest hit across all paths and passes `startMs` relative to the
    wave start. The optional fourth argument contains all effects in that wave.
    Other players retain sequential stages. Gravity and refill wait for all players.
-   Effects must list all displaced tiles in `affectedTiles` so column locking
-   includes their visual reach. Actions whose full chain overlaps a busy column
-   are rejected without mutation; the player can retry after it unlocks.
+   Effects list all displaced tiles in `affectedTiles`. By default these columns
+   are locked. Effects that provide `hitTiles` lock only direct hits for their
+   effect, and must yield side motion to busy columns and new `columns-locked`
+   events. Moves, clears and refills always lock their own columns.
 5. Export one registration function that registers the tile class and its rules
    with `SpecialTileRegistry`, then registers effect players with
    `EffectRegistry`. Call that function once from `Scene1.create()`.
@@ -50,7 +51,7 @@ or another special's clear activates a 5×5 square centered on the bomb. Swappin
 two bombs consumes them in one 9×9 blast centered on the swap destination. Bombs
 caught by either blast trigger ordinary 5×5 explosions on contact. Each square
 ring reaches its targets 25 ms after the preceding ring. The outer two rings
-only displace tiles. Footprints include diagonal
+only displace tiles and yield to moves outside the blast columns. Footprints include diagonal
 corners and clip at board edges. Newly created bombs survive their creation wave.
 
 ## Rocket rules
@@ -94,5 +95,6 @@ Side gems
 are never cleared or activated by the wake. Contact pops are shortened near the
 edge so all motion finishes before gravity. Temporary objects, displacements,
 and shader channels are cleaned up on completion, failure, or scene shutdown.
-A vertical rocket locks its column and up to three columns on either side touched by its wave;
-disjoint actions remain playable. Horizontal launches and combos span all columns.
+A vertical rocket locks its own column. Its side wave yields to other moves, so
+adjacent vertical rockets can fire concurrently. Chains and cascades can lock
+additional columns. Horizontal launches and rocket combos span all columns.
