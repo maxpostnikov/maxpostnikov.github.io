@@ -37,3 +37,9 @@ test("shrinking a board removes out-of-bounds logical tiles", () => {
     assert.equal(board.rows, 2);
     assert.equal(board.cols, 2);
 });
+
+test("refill preserves vertical order after clearing different column heights", () => {
+    const board = createBoardFromRows([[null, null], [null, 2], [null, 3]]);
+    const added = board.refillColumns(new Set([0, 1]));
+    assert.deepEqual(added.map(entry => entry.entryIndex), [2, 1, 0, 0]);
+});

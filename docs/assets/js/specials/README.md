@@ -69,18 +69,15 @@ combinations. All chain stages complete before gravity and refill.
 
 `rocket-launch` effects capture line origins/endpoints, `hitTiles`, and all visually
 `affectedTiles` in the pure plan, including whether each tile is special. Each launch
-finishes in 500 ms regardless of board dimensions, with speed determined by path
-length in CSS pixels and no line flash. The right/up
-rocket starts first; the opposing rocket appears after one cell of travel, when
-the first has cleared the launch cell; its flight uses the remaining launch time.
-An outward-facing edge projectile exits in 100 ms. Each gem grows by up to 22% and shrinks with smooth
-In Out easing over up to 300 ms on contact, then stays hidden until the final clear
-event removes it. Overlapping paths animate each gem only once; hit specials
-remain visible for their own chain stage. A continuous zipper-shaped wake follows
-each projectile: nearby side gems open by up to 54% of a cell, with exponential
-falloff along the path and a linear taper across three neighboring rows/columns.
+finishes in 500 ms. After a 60 ms windup, the two halves accelerate together
+from a gold ring. The longer arm flies for 360 ms. The shorter one exits early.
+Contact times use the inverse of the flight curve. Ordinary gems pop with two
+glints over up to 130 ms and stay hidden until cleanup. Overlapping paths use
+the first contact. Hit specials remain visible for their own chain stage.
+Only off-path gems move sideways, by up to 18% of a cell, tapering across three
+neighboring rows or columns.
 Overlapping wakes use the strongest push rather than adding their displacement.
-Adjacent side rows retain at least 82% of their normal spacing. The launch
+Adjacent side rows retain at least 94% of their normal spacing. The launch
 cell's side neighbors receive the strongest push. Early cells produce a stronger,
 deeper opening; later cells produce a shallower one. The wake
 closes smoothly without oscillation and fades fully over the last two cells of
@@ -91,7 +88,7 @@ Overlapping side lenses blend smoothly rather than switching at cell boundaries.
 The warp fades with displacement, uses CSS pixels, and avoids the launch line.
 Side gems
 are never cleared or activated by the wake. Contact pops are shortened near the
-edge so all motion finishes when the projectiles exit. Temporary objects, displacements,
+edge so all motion finishes before gravity. Temporary objects, displacements,
 and shader channels are cleaned up on completion, failure, or scene shutdown.
 A vertical rocket locks its column and up to three columns on either side touched by its wave;
 disjoint actions remain playable. Horizontal launches and combos span all columns.

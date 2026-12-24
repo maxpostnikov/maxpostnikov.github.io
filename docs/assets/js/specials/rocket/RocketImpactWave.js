@@ -31,7 +31,7 @@ export default class RocketImpactWave {
             const cell = launch.horizontal ? this.boardView.tileWidth : this.boardView.tileHeight;
             const axis = launch.horizontal ? "x" : "y";
             const length = Math.abs(launch.endpoint[axis] - launch.origin[axis]) / cell;
-            const head = length * age / launch.duration;
+            const head = length * (age / launch.duration) ** 2;
             trails.push({
                 ...launch.origin, horizontal: launch.horizontal, direction: launch.direction,
                 head, length, cellWidth: this.boardView.tileWidth, cellHeight: this.boardView.tileHeight,

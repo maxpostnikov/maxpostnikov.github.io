@@ -74,7 +74,10 @@ export default class ResolutionEngine {
         const analysis = this.matchAnalyzer.analyze(this.board, {
             blockedColumns
         });
-        if (analysis.clusters.length > 0) {
+        // An initial or deferred match elsewhere cannot validate this swap.
+        if (tileA.matchKey !== tileB.matchKey && analysis.runs.some(run =>
+            run.tiles.includes(tileA) || run.tiles.includes(tileB)
+        )) {
             const resolutionEvents = this.resolveMatchCascades(analysis, actionContext);
             if (resolutionEvents.length > 0) {
                 events.push(...resolutionEvents);

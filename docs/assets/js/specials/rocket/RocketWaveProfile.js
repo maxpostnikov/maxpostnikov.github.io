@@ -1,6 +1,6 @@
 export const WAVE_DEPTH = 3;
-// Three side rows share the shove, retaining at least 82% of cell spacing.
-export const WAVE_PUSH = 0.54;
+// Three side rows share the shove, retaining at least 94% of cell spacing.
+export const WAVE_PUSH = 0.18;
 const smooth = value => {
     const t = Math.max(0, Math.min(1, value));
     return t * t * (3 - 2 * t);

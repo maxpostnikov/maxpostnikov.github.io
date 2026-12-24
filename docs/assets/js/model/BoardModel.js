@@ -159,13 +159,14 @@ export default class BoardModel {
         const added = [];
 
         Array.from(columns).sort((a, b) => a - b).forEach(x => {
-            let entryIndex = 0;
+            // The lowest replacement enters first. Preserve the random draw order.
+            let entryIndex = this.grid.filter(row => !row[x]).length;
             for (let y = 0; y < this.rows; y++) {
                 if (!this.grid[y][x]) {
                     const tile = this.createNormalTile({ x, y });
                     added.push({
                         tile: tile.snapshot(),
-                        entryIndex: entryIndex++
+                        entryIndex: --entryIndex
                     });
                 }
             }

@@ -41,6 +41,17 @@ function fixture(orientation = "horizontal", origin = { x: 3, y: 3 }, size = 7) 
                 objects.push(object);
                 return object;
             },
+            graphics() {
+                return this.layer = {
+                    triangles: 0, rings: 0,
+                    setDepth() { return this; },
+                    clear() { this.triangles = this.rings = 0; },
+                    lineStyle() {}, fillStyle() {}, fillCircle() {},
+                    strokeCircle() { this.rings++; },
+                    fillTriangle() { this.triangles++; },
+                    destroy() { this.destroyed = true; }
+                };
+            },
             rectangle() { assert.fail("Rockets must not create line flashes"); }
         },
         tweens: {
@@ -71,7 +82,7 @@ function fixture(orientation = "horizontal", origin = { x: 3, y: 3 }, size = 7) 
 }
 
 for (const orientation of ["horizontal", "vertical"]) {
-    test(`${orientation} launch delays the opposite rocket until the first clears its cell`, async () => {
+    test(`${orientation} launch compresses then splits into equally fast projectiles`, async () => {
         const { event, source, scene, view, objects, tweens, advance } = fixture(orientation);
         const playing = new RocketLaunchEffect().play([event], view, scene);
         assert.equal(source.visible, false);
@@ -79,14 +90,15 @@ for (const orientation of ["horizontal", "vertical"]) {
         assert.equal(objects[0].frame, orientation === "horizontal" ? 7 : 8);
         assert.equal(objects[0].flipX, false);
         assert.equal(objects[0].flipY, false);
-        advance(121);
+        advance(55);
+        assert.notEqual(objects[0].scaleX, objects[0].scaleY);
         assert.equal(objects.length, 1);
-        advance(125);
+        advance(240);
         assert.equal(objects.length, 2);
         const axis = orientation === "horizontal" ? "x" : "y";
         const direction = orientation === "horizontal" ? 1 : -1;
         assert.equal(objects[0][axis] - source[axis], direction * 80);
-        assert.equal(objects[1][axis], source[axis]);
+        assert.equal(objects[1][axis] - source[axis], -direction * 80);
         assert.equal(objects[1].flipX, orientation === "horizontal");
         assert.equal(objects[1].flipY, orientation === "vertical");
         assert.ok(objects.every(object => object.alpha === 1), "rockets stay visible during travel");
@@ -110,22 +122,23 @@ for (const orientation of ["horizontal", "vertical"]) {
         const playing = new RocketLaunchEffect().play([event], view, scene);
         advance(20);
         assert.equal(first.scaleX, scale);
-        advance(66);
+        advance(180);
         assert.ok(first.scaleX > scale);
         assert.equal(second.scaleX, scale);
-        assert.equal(opposite.scaleX, scale);
-        advance(166);
+        assert.equal(opposite.scaleX, first.scaleX);
+        assert.equal(scene.add.layer.rings, 1);
+        assert.ok(scene.add.layer.triangles > 0);
+        advance(265);
         assert.ok(second.scaleX > scale);
         assert.equal(third.scaleX, scale);
-        assert.ok(opposite.scaleX > scale);
-        advance(266);
+        assert.equal(opposite.visible, true);
         assert.ok(first.scaleX < scale);
         assert.equal(first.visible, true);
         advance(350);
         assert.equal(first.visible, false);
         assert.equal(second.visible, true);
         assert.equal(third.visible, true);
-        advance(483);
+        advance(445);
         assert.equal(second.visible, false);
         assert.equal(third.visible, true);
         assert.equal(untouched.visible, true);
@@ -133,6 +146,7 @@ for (const orientation of ["horizontal", "vertical"]) {
         advance(tweens[0].config.duration);
         await playing;
         assert.equal(third.visible, false);
+        assert.equal(scene.add.layer.destroyed, true);
         assert.equal(source.visible, false);
     });
 }
@@ -141,7 +155,7 @@ test("playback waits for the last gem to disappear and final clear skips a secon
     const { event, board, scene, view, objects, tweens, advance } = fixture();
     let done = false;
     const playing = new RocketLaunchEffect().play([event], view, scene).then(() => { done = true; });
-    advance(466);
+    advance(410);
     assert.ok(objects.some(object => !object.destroyed), "the last projectile is still leaving");
     await Promise.resolve();
     assert.equal(done, false, "the last contact animation is still playing");
@@ -159,7 +173,7 @@ test("overlapping launches use the first contact and never restart an already cl
     const secondEvent = secondRocket.getActivationPlan({ trigger: ActivationTrigger.TAP }, board).effects[0];
     const gem = spriteAt(4, 3);
     const playing = new RocketLaunchEffect().play([event, secondEvent], view, scene);
-    advance(66);
+    advance(180);
     assert.ok(gem.scaleX > view.tileScale);
     advance(350);
     assert.equal(gem.visible, false, "the later opposing hit must not restart the pop");
@@ -167,7 +181,7 @@ test("overlapping launches use the first contact and never restart an already cl
     await playing;
     const replay = new RocketLaunchEffect().play([event], view, scene);
     const replayClock = tweens[1].config;
-    replayClock.targets.elapsed = 66;
+    replayClock.targets.elapsed = 180;
     replayClock.onUpdate();
     assert.equal(gem.visible, false);
     assert.equal(gem.scaleX, 0);
@@ -212,7 +226,7 @@ test("combo lines travel together, consume both sources, and finish contact anim
     assert.equal(source.visible, false);
     assert.equal(otherSprite.visible, false);
     assert.deepEqual(objects.map(object => object.frame), [7, 8]);
-    advance(125);
+    advance(240);
     assert.equal(objects.length, 4);
     advance(tweens[0].config.duration);
     await playing;
@@ -221,15 +235,15 @@ test("combo lines travel together, consume both sources, and finish contact anim
 });
 
 for (const orientation of ["horizontal", "vertical"]) {
-    test(`${orientation} edge launches clear their origin before the opposing rocket appears`, async () => {
+    test(`${orientation} outward projectile exits early while the inward rocket keeps flying`, async () => {
         const { event, scene, view, objects, tweens, advance } = fixture(
             orientation, orientation === "horizontal" ? { x: 6, y: 3 } : { x: 3, y: 0 }
         );
         const playing = new RocketLaunchEffect().play([event], view, scene);
-        advance(96);
-        assert.equal(objects.length, 1);
+        advance(180);
+        assert.equal(objects.length, 2);
         assert.equal(objects[0].destroyed, undefined);
-        advance(100);
+        advance(200);
         assert.equal(objects[0].destroyed, true);
         assert.equal(objects.length, 2);
         advance(tweens[0].config.duration);
@@ -265,12 +279,12 @@ test("shutdown restores sources and gems even after some have already disappeare
     assert.equal(scene.events.listenerCount("shutdown"), 0);
 });
 
-test("failure during a delayed launch cleans up and restores partial gem animations", async () => {
+test("failure during the split cleans up and restores partial gem animations", async () => {
     const { event, source, scene, view, objects, tweens, advance, spriteAt } = fixture();
     const playing = new RocketLaunchEffect().play([event], view, scene);
-    advance(66);
+    advance(55);
     scene.add.sprite = () => { throw new Error("Cannot create sprite"); };
-    advance(125);
+    advance(240);
     await assert.rejects(playing, /Cannot create sprite/);
     assert.ok(objects.every(object => object.destroyed));
     assert.ok(tweens.every(tween => tween.removed));
@@ -312,7 +326,7 @@ test("launch neighbors receive the strongest push with equal displacement on bot
     const playing = [horizontal, vertical].map(context =>
         new RocketLaunchEffect().play([context.event], context.view, context.scene)
     );
-    for (const elapsed of [25, 60, 125, 250, 400]) {
+    for (const elapsed of [100, 160, 240, 300, 400]) {
         horizontal.advance(elapsed);
         vertical.advance(elapsed);
         for (let distance = 0; distance <= 3; distance++) {
@@ -326,7 +340,7 @@ test("launch neighbors receive the strongest push with equal displacement on bot
                 if (distance === 0) assert.ok(hPush > 0, "launch neighbors move on both sides");
             }
         }
-        if (elapsed === 125) {
+        if (elapsed === 240) {
             assert.ok(horizontal.spriteAt(3, 4).y > horizontal.spriteAt(4, 4).y,
                 "launch cell has the strongest impact");
         }
@@ -374,7 +388,7 @@ for (const orientation of ["horizontal", "vertical"]) {
                 clearTrails: channel => channels.delete(channel)
             }) } };
             const playing = new RocketLaunchEffect().play([event], view, scene);
-            advance(125);
+            advance(240);
             neighbors.forEach(({ sprite, origin, side }) => {
                 assert.ok((sprite[axis] - origin[axis]) * side > 0);
                 assert.equal(sprite.visible, true);
@@ -385,7 +399,7 @@ for (const orientation of ["horizontal", "vertical"]) {
             const impulse = [...channels.values()][0][0];
             assert.deepEqual({ x: impulse.x, y: impulse.y }, view.positionToPixel({ x: 3, y: 3 }));
             assert.equal(impulse.horizontal, horizontal);
-            advance(358);
+            advance(350);
             neighbors.forEach(({ sprite, origin, side }) => {
                 assert.ok((sprite[axis] - origin[axis]) * side > 0, "the tail stays outward without bouncing");
             });
@@ -402,11 +416,11 @@ for (const orientation of ["horizontal", "vertical"]) {
     }
 }
 
-test("the tail and contact pops settle by the last projectile exit, with no extra waiting", async () => {
+test("the tail and contact pops settle before gravity starts", async () => {
     const { event, scene, view, objects, tweens, advance, spriteAt } = fixture();
     let complete = false;
     const playing = new RocketLaunchEffect().play([event], view, scene).then(() => { complete = true; });
-    advance(466);
+    advance(410);
     assert.notEqual(spriteAt(0, 2).y, view.positionToPixel({ x: 0, y: 2 }).y);
     await Promise.resolve();
     assert.equal(complete, false);
@@ -427,18 +441,12 @@ for (const orientation of ["horizontal", "vertical"]) {
                 const { event, scene, view, objects, tweens, advance } = fixture(orientation, origin, size);
                 const playing = new RocketLaunchEffect().play([event], view, scene);
                 assert.equal(tweens[0].config.duration, 500);
-                const firstCells = orientation === "horizontal" ? size - cell : cell + 1;
-                const firstDuration = firstCells === 1 ? 100 : 500;
-                const reverseAt = firstDuration / firstCells;
-                advance(reverseAt - 0.01);
+                advance(59);
                 assert.equal(objects.length, 1);
-                advance(reverseAt);
+                advance(61);
                 assert.equal(objects.length, 2);
-                if (!objects[0].destroyed) {
-                    const axis = orientation === "horizontal" ? "x" : "y";
-                    const originPx = view.positionToPixel(origin);
-                    assert.ok(Math.abs(objects[0][axis] - originPx[axis]) >= 80 - 1e-8);
-                }
+                advance(420);
+                assert.ok(objects.every(object => object.destroyed));
                 advance(500);
                 await playing;
                 assert.ok(objects.every(object => object.destroyed));

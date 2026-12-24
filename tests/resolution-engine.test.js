@@ -252,3 +252,16 @@ test("bomb tile remains a SpecialTile implementation", () => {
     assert.equal(bomb.isSpecial, true);
     assert.equal(bomb.wildcard, false);
 });
+
+test("an existing match cannot authorize an unrelated or same-color swap", () => {
+    const registry = createRegistry();
+    const board = createBoardFromRows([[1, 1, 1], [2, 3, 4]], registry);
+    const engine = createEngine(board, registry);
+    const before = board.getAllTiles().map(tile => tile.snapshot());
+    for (const y of [0, 1]) {
+        const result = engine.dispatchSwap({ x: 0, y }, { x: 1, y });
+        assert.equal(result.accepted, false);
+        assert.deepEqual(result.events.map(event => event.type), ["swap", "revert"]);
+        assert.deepEqual(board.getAllTiles().map(tile => tile.snapshot()), before);
+    }
+});

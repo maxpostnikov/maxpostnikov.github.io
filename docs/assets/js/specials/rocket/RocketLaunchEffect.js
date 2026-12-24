@@ -1,8 +1,9 @@
 import RocketImpactWave from "./RocketImpactWave.js";
 
 const LAUNCH_DURATION_MS = 500;
-const EDGE_EXIT_MS = 100;
-const HIT_DURATION_MS = 300;
+const WINDUP_MS = 60;
+const FLIGHT_MS = 360;
+const HIT_DURATION_MS = 130;
 // The visible art occupies about 80% of a cell, excluding transparent padding.
 const CONTACT_EXTENT = 0.8;
 const easeInOut = progress => (1 - Math.cos(Math.PI * progress)) / 2;
@@ -12,7 +13,17 @@ function hitScale(progress) {
     return 1.22 * (1 - easeInOut((progress - 1 / 3) * 1.5));
 }
 
-/** Travel, contact pops, and delayed opposing launches share one animation clock. */
+// Four tapered points, drawn in one shared graphics layer for the whole volley.
+function glint(graphics, x, y, size, color, alpha) {
+    const waist = size * 0.26;
+    graphics.fillStyle(color, alpha);
+    for (const sign of [-1, 1]) {
+        graphics.fillTriangle(x - waist, y, x + waist, y, x, y + sign * size);
+        graphics.fillTriangle(x, y - waist, x, y + waist, x + sign * size * 0.8, y);
+    }
+}
+
+/** Windup, travel, displacement and contact pops share one animation clock. */
 export default class RocketLaunchEffect {
     async play(events, boardView, scene) {
         const objects = new Set();
@@ -44,55 +55,56 @@ export default class RocketLaunchEffect {
                 sprite.setVisible(false);
             });
 
-            events.forEach(event => event.lines.forEach(line => {
+            const graphics = scene.add.graphics().setDepth(2);
+            objects.add(graphics);
+            const paths = events.flatMap(event => event.lines.map(line => ({ event, line })));
+            const targets = new Set(events.flatMap(event => event.hitTiles.map(tile => tile.tileId)));
+            paths.forEach(({ event, line }) => {
                 const horizontal = line.orientation === "horizontal";
                 const axis = horizontal ? "x" : "y";
                 const cellSize = horizontal ? boardView.tileWidth : boardView.tileHeight;
                 const origin = boardView.positionToPixel(line.origin);
-                // Start in the direction the existing artwork points: right or up.
+                const neighbors = event.affectedTiles.filter(tile => !targets.has(tile.tileId));
+                const reach = 1 + Math.max(line.to[axis] - line.origin[axis], line.origin[axis] - line.from[axis]);
+                // Travel is quadratic in time. Its inverse schedules contacts and
+                // lets the short arm leave early without changing its speed.
+                const timeAt = cells => FLIGHT_MS * Math.sqrt(cells / reach);
                 const directions = horizontal ? [1, -1] : [-1, 1];
-                const firstEndpoint = directions[0] < 0 ? line.from : line.to;
-                const firstDistance = Math.abs(firstEndpoint[axis] - line.origin[axis]) + 1;
-                // A projectile already at the outward edge only needs to leave its
-                // cell; it must not hold up the rocket crossing the actual board.
-                const firstDuration = firstDistance === 1 ? EDGE_EXIT_MS : LAUNCH_DURATION_MS;
-                const reverseDelay = firstDuration / firstDistance;
-
                 directions.forEach((direction, index) => {
-                    const delay = index === 0 ? 0 : reverseDelay;
                     const endpoint = boardView.positionToPixel(direction < 0 ? line.from : line.to);
-                    // Travel fully off the board before removing the projectile.
                     endpoint[axis] += direction * cellSize;
-                    const duration = index === 0 ? firstDuration : LAUNCH_DURATION_MS - delay;
-                    const distanceInCells = Math.abs(endpoint[axis] - origin[axis]) / cellSize;
-                    const cellTravelMs = duration / distanceInCells;
-                    const launch = { horizontal, origin, endpoint, direction, delay, duration, sprite: null };
+                    const length = Math.abs(endpoint[axis] - origin[axis]) / cellSize;
+                    const launch = {
+                        horizontal, origin, endpoint, direction, delay: WINDUP_MS,
+                        duration: timeAt(length), primary: index === 0, sprite: null
+                    };
                     launches.push(launch);
-                    wave.addLaunch(launch, line.origin, event.affectedTiles);
+                    wave.addLaunch(launch, line.origin, neighbors);
 
                     event.hitTiles.forEach(tile => {
                         if (consumedIds.has(tile.tileId)) return;
                         const onLine = horizontal ? tile.position.y === line.origin.y : tile.position.x === line.origin.x;
                         const distance = (tile.position[axis] - line.origin[axis]) * direction;
                         if (!onLine || distance < 0) return;
-                        const at = delay + Math.max(0, distance - CONTACT_EXTENT) * cellTravelMs;
+                        const at = WINDUP_MS + timeAt(Math.max(0, distance - CONTACT_EXTENT));
                         if (tile.isSpecial) return;
                         const existing = hits.get(tile.tileId);
                         if (existing && existing.at <= at) return;
                         hits.set(tile.tileId, {
                             tileId: tile.tileId, at,
-                            duration: Math.min(HIT_DURATION_MS, delay + duration - at)
+                            horizontal, duration: Math.min(HIT_DURATION_MS, LAUNCH_DURATION_MS - at)
                         });
                     });
                 });
-            }));
+            });
 
-            const duration = Math.max(...launches.map(launch => launch.delay + launch.duration));
+            const duration = LAUNCH_DURATION_MS;
 
             const render = elapsed => {
+                graphics.clear();
                 launches.forEach(launch => {
                     const age = elapsed - launch.delay;
-                    if (age < 0) return;
+                    if (age <= 0 && !launch.primary) return;
                     if (age >= launch.duration) {
                         if (launch.sprite) {
                             launch.sprite.destroy();
@@ -111,9 +123,31 @@ export default class RocketLaunchEffect {
                         sprite.setFlipX(launch.horizontal && launch.direction < 0);
                         sprite.setFlipY(!launch.horizontal && launch.direction > 0);
                     }
-                    const progress = age / launch.duration;
+                    const progress = (Math.max(0, age) / launch.duration) ** 2;
+                    const charge = Math.min(1, elapsed / WINDUP_MS);
+                    const squeeze = Math.sin(charge * Math.PI / 2) * Math.max(0, 1 - Math.max(0, age) / 65);
+                    const stretch = Math.min(1, progress * 5);
+                    const along = 1 - 0.18 * squeeze + 0.14 * stretch;
+                    const across = 1 + 0.14 * squeeze - 0.09 * stretch;
+                    launch.sprite.setScale(
+                        boardView.tileScale * (launch.horizontal ? along : across),
+                        boardView.tileScale * (launch.horizontal ? across : along)
+                    );
+                    if (launch.primary && age >= 0 && age < 160) {
+                        const t = age / 160;
+                        graphics.lineStyle(4 * (1 - t), 0xffe6a3, (1 - t) ** 2);
+                        graphics.strokeCircle(launch.origin.x, launch.origin.y, 17 + 42 * (1 - (1 - t) ** 2));
+                    }
                     launch.sprite.x = launch.origin.x + (launch.endpoint.x - launch.origin.x) * progress;
                     launch.sprite.y = launch.origin.y + (launch.endpoint.y - launch.origin.y) * progress;
+                    const { x, y } = launch.sprite;
+                    const separation = Math.hypot(x - launch.origin.x, y - launch.origin.y);
+                    if (!launch.primary) launch.sprite.alpha = Math.min(1, separation / 25);
+                    // Soft concentric highlights keep the silhouette legible over a gem.
+                    for (let i = 0; i < 5; i++) {
+                        graphics.fillStyle(0xffcb55, 0.075 * launch.sprite.alpha * charge);
+                        graphics.fillCircle(x, y, 48 - i * 5);
+                    }
                 });
 
                 hits.forEach(hit => {
@@ -122,7 +156,15 @@ export default class RocketLaunchEffect {
                     // Earlier chain stages may already have visually cleared this gem.
                     if (!sprite || !sprite.visible) return;
                     const saved = remember(sprite);
-                    const progress = Math.min(1, (elapsed - hit.at) / hit.duration);
+                    const progress = elapsed >= duration ? 1 : Math.min(1, (elapsed - hit.at) / hit.duration);
+                    const size = 13 * Math.sin(progress * Math.PI);
+                    for (const sign of [-1, 1]) {
+                        const side = sign * (18 + 24 * progress);
+                        const along = sign * (12 - 16 * progress);
+                        glint(graphics, sprite.x + (hit.horizontal ? along : side),
+                            sprite.y + (hit.horizontal ? side : along), size,
+                            sign > 0 ? 0xffc75c : 0xfff9df, 1 - progress ** 2);
+                    }
                     const scale = hitScale(progress);
                     sprite.setScale(saved.scaleX * scale, saved.scaleY * scale);
                     if (progress === 1) sprite.setVisible(false);
