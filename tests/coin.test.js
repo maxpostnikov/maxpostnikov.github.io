@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import BoardModel from "../docs/assets/js/model/BoardModel.js";
+import PhaserBoardView from "../docs/assets/js/view/PhaserBoardView.js";
+import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
+import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
+import { createBoardFromRows, createRegistry } from "./helpers.js";
+
+function game(rows) {
+    const board = createBoardFromRows(rows);
+    return new ResolutionEngine({
+        board,
+        matchAnalyzer: new MatchAnalyzer(),
+        specialTileRegistry: board.specialTileRegistry
+    });
+}
+
+test("generation, refill and resize keep the counter cells out of play", () => {
+    const board = new BoardModel({ rows: 3, cols: 3, reservedTopCells: 2, random: () => 0.99 });
+    assert.equal(board.getAllTiles().length, 7);
+    assert.equal(board.get({ x: 2, y: 0 }).frame, 9);
+    board.removeAt({ x: 1, y: 1 });
+    const [entry] = board.refillColumns([1]);
+    assert.equal(entry.tile.type, "coin");
+    assert.equal(entry.entryIndex, 0);
+    board.resize(1, 1);
+    assert.equal(board.getAllTiles().length, 0);
+    board.resize(4, 4);
+    assert.equal(board.positions().length, 14);
+    assert.equal(board.getAllTiles().length, 14);
+    for (const x of [0, 1]) {
+        assert.equal(board.isValid({ x, y: 0 }), false);
+        assert.equal(board.grid[0][x], null);
+    }
+});
+
+test("a coin tap scores once, drops the tile above and refills", () => {
+    const engine = game([[1], ["C"]]);
+    const pos = { x: 0, y: 1 };
+    const above = engine.board.get({ x: 0, y: 0 });
+    assert.equal(engine.dispatchTap(pos, { blockedColumns: new Set([0]) }).accepted, false);
+    assert.equal(engine.coins, 0);
+    assert.equal(engine.dispatchTap(pos).accepted, true);
+    assert.equal(engine.coins, 1);
+    assert.equal(engine.board.get(pos), above);
+    assert.equal(engine.board.getAllTiles().length, 2);
+});
+
+test("a wildcard and an edge neighbor score once each, a diagonal stays", () => {
+    const engine = game([
+        ["C", 1, 2, "C"],
+        [3, 0, "C", 0]
+    ]);
+    const diagonal = engine.board.get({ x: 0, y: 0 });
+    const events = engine.resolveCurrentMatches();
+    assert.equal(events[0].tiles.length, 4);
+    assert.equal(engine.coins, 2);
+    assert.equal(engine.board.getById(diagonal.id), diagonal);
+});
+
+test("a match waits for a neighboring coin's column to unlock", () => {
+    const engine = game([
+        [1, 0, "C", 2],
+        [2, 0, 1, 3],
+        [1, 0, 2, 4]
+    ]);
+    assert.deepEqual(engine.resolveCurrentMatches({ blockedColumns: new Set([2]) }), []);
+    assert.equal(engine.coins, 0);
+    engine.resolveCurrentMatches();
+    assert.equal(engine.coins, 1);
+});
+
+test("a coin hit by a rocket and its chained bomb scores only once", () => {
+    const engine = game([["H", "C", "B", 3]]);
+    const result = engine.dispatchTap({ x: 0, y: 0 });
+    assert.equal(result.accepted, true);
+    assert.equal(engine.coins, 1);
+});
+
+test("rocket and bomb combo reaches the playable part of the top row", () => {
+    const specialTileRegistry = createRegistry();
+    let index = 0;
+    const board = new BoardModel({
+        rows: 4, cols: 5, reservedTopCells: 2, specialTileRegistry,
+        random: () => (index++ % 6) / 6
+    });
+    const engine = new ResolutionEngine({ board, matchAnalyzer: new MatchAnalyzer(), specialTileRegistry });
+    const from = { x: 0, y: 1 };
+    const to = { x: 1, y: 1 };
+    const target = { x: 4, y: 0 };
+    board.replaceWithSpecial("rocket", from, { orientation: "horizontal" });
+    board.replaceWithSpecial("bomb", to);
+    board.removeAt(target);
+    const coin = board.createCoinTile(target);
+
+    const { events } = engine.dispatchSwap(from, to);
+    assert.ok(events.find(event => event.type === "clear").tiles.some(tile => tile.id === coin.id));
+    assert.equal(engine.coins, 1);
+    assert.equal(board.getAllTiles().length, 18);
+});
+
+test("refills below the counter keep normal drop spacing and start one row lower", async () => {
+    const board = new BoardModel({ rows: 3, cols: 3, reservedTopCells: 2 });
+    const clip = {
+        fillStyle() { return this; },
+        fillRect(x, y) { assert.equal(y, 80); },
+        createGeometryMask() { return { destroy() {} }; },
+        destroy() {}
+    };
+    const scene = { add: { group: () => ({}) }, make: { graphics: () => clip } };
+    const view = new PhaserBoardView({ scene, board, tileHeight: 80, tileWidth: 80 });
+    const drops = [];
+    view.createSprite = () => ({
+        setMask(mask) { this.mask = mask; },
+        clearMask() { this.mask = null; }
+    });
+    view.tween = ({ targets, y, ease }) => {
+        assert.equal(ease, "Bounce.easeOut");
+        drops.push([targets.y, y, Boolean(targets.mask)]);
+    };
+    for (const x of [0, 1, 2]) {
+        const y = board.firstRow(x);
+        board.removeAt({ x, y });
+        board.removeAt({ x, y: y + 1 });
+    }
+    await view.refillTiles(board.refillColumns([0, 1, 2]));
+    assert.deepEqual(drops, [
+        [-80, 120, true], [0, 200, true],
+        [-80, 120, true], [0, 200, true],
+        [-160, 40, false], [-80, 120, false]
+    ]);
+});

@@ -175,6 +175,7 @@ export default class RocketLaunchEffect {
                     const sprite = boardView.getSprite(hit.tileId);
                     // Earlier chain stages may already have visually cleared this gem.
                     if (!sprite || !sprite.visible) return;
+                    if (sprite.isCoin) return;
                     const saved = remember(sprite);
                     const progress = elapsed >= duration ? 1 : Math.min(1, (elapsed - hit.at) / hit.duration);
                     const size = 13 * Math.sin(progress * Math.PI);

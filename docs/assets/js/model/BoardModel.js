@@ -1,3 +1,4 @@
+import CoinTile from "./CoinTile.js";
 import NormalTile from "./NormalTile.js";
 
 export default class BoardModel {
@@ -6,26 +7,30 @@ export default class BoardModel {
         cols,
         specialTileRegistry,
         random = Math.random,
-        normalMatchKeyCount = 6
+        normalMatchKeyCount = 6,
+        coinChance = 0.04,
+        reservedTopCells = 0
     }) {
         this.rows = rows;
         this.cols = cols;
         this.specialTileRegistry = specialTileRegistry;
         this.random = random;
         this.normalMatchKeyCount = normalMatchKeyCount;
+        this.coinChance = coinChance;
+        this.reservedTopCells = reservedTopCells;
         this.nextId = 1;
         this.tilesById = new Map();
         this.grid = Array.from({ length: rows }, () => Array(cols).fill(null));
 
-        for (let y = 0; y < rows; y++) {
-            for (let x = 0; x < cols; x++) {
-                this.createNormalTile({ x, y });
-            }
-        }
+        this.positions().forEach(position => this.createRandomTile(position));
+    }
+
+    firstRow(x) {
+        return x < this.reservedTopCells ? 1 : 0;
     }
 
     isValid({ x, y }) {
-        return x >= 0 && x < this.cols && y >= 0 && y < this.rows;
+        return x >= 0 && x < this.cols && y >= this.firstRow(x) && y < this.rows;
     }
 
     get({ x, y }) {
@@ -45,10 +50,23 @@ export default class BoardModel {
         const result = [];
         for (let y = 0; y < this.rows; y++) {
             for (let x = 0; x < this.cols; x++) {
-                result.push({ x, y });
+                if (this.isValid({ x, y })) result.push({ x, y });
             }
         }
         return result;
+    }
+
+    createRandomTile(position) {
+        const draw = this.random();
+        const gemChance = 1 - this.coinChance;
+        if (draw >= gemChance) return this.createCoinTile(position);
+        return this.createNormalTile(position, Math.floor(draw / gemChance * this.normalMatchKeyCount));
+    }
+
+    createCoinTile(position) {
+        const tile = new CoinTile({ id: this.createId(), position });
+        this.place(tile, position);
+        return tile;
     }
 
     createNormalTile(position, matchKey = this.randomMatchKey()) {
@@ -160,10 +178,11 @@ export default class BoardModel {
 
         Array.from(columns).sort((a, b) => a - b).forEach(x => {
             // The lowest replacement enters first. Preserve the random draw order.
-            let entryIndex = this.grid.filter(row => !row[x]).length;
-            for (let y = 0; y < this.rows; y++) {
+            const start = this.firstRow(x);
+            let entryIndex = this.grid.slice(start).filter(row => !row[x]).length;
+            for (let y = start; y < this.rows; y++) {
                 if (!this.grid[y][x]) {
-                    const tile = this.createNormalTile({ x, y });
+                    const tile = this.createRandomTile({ x, y });
                     added.push({
                         tile: tile.snapshot(),
                         entryIndex: --entryIndex

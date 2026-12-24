@@ -129,6 +129,7 @@ export default class BombExplosionEffect {
                     sprite.setPosition(origin.x + dx * strength, origin.y + dy * strength);
                     return;
                 }
+                if (sprite.isCoin) return;
                 if (!saved.has(sprite)) {
                     const { x, y, scaleX, scaleY } = sprite;
                     saved.set(sprite, { x, y, scaleX, scaleY });

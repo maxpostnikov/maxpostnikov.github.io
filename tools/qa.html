@@ -107,7 +107,7 @@
                 const x = Math.floor((scene.board.cols - gap - 1) / 2);
                 return { from: { x, y: center.y }, second: { x: x + gap, y: center.y } };
             }
-            if (isHint()) return { from: { x: 0, y: 0 }, to: { x: 1, y: 0 } };
+            if (isHint()) return { from: { x: 2, y: 0 }, to: { x: 3, y: 0 } };
             if (name === 'Bomb' || name === 'Horizontal' || name === 'Vertical') return { from: center };
             if (name === 'Bomb + bomb') return { from: { x: center.x - 1, y: center.y }, to: center };
             if (name === 'Bomb chain') return { from: { x: center.x, y: center.y - 2 } };
@@ -129,6 +129,7 @@
             scene.board.removeTiles(scene.board.getAllTiles());
             for (let y = 0; y < scene.board.rows; y++) {
                 for (let x = 0; x < scene.board.cols; x++) {
+                    if (!scene.board.isValid({ x, y })) continue;
                     scene.board.createNormalTile({ x, y }, (x + 2 * y) % 6);
                 }
             }
@@ -153,7 +154,7 @@
                         const { board } = scene;
                         for (let x = 0; x < board.cols; x++) {
                             for (let y = 0; y < board.rows; y++) {
-                                if (!board.get({ x, y })) return (x + 2 * y + (bombs ? 2 : 0)) % 6 / 6;
+                                if (board.isValid({ x, y }) && !board.get({ x, y })) return (x + 2 * y + (bombs ? 2 : 0)) % 6 / 6;
                             }
                         }
                         return 0;

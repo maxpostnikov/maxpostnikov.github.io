@@ -60,6 +60,7 @@ class Scene1 extends Phaser.Scene {
         const boardSize = this.getBoardSize(displayMetrics);
         this.board = new BoardModel({
             ...boardSize,
+            reservedTopCells: 2,
             specialTileRegistry: this.specialTileRegistry,
             random: () => Phaser.Math.RND.frac()
         });
@@ -77,6 +78,7 @@ class Scene1 extends Phaser.Scene {
             tileHeight: this.tileHeight,
             tileScale: this.tileScale
         });
+        this.boardView.createCoinCounter();
         this.boardView.createInitialTiles();
 
         this.swipeMinDistance = 20;
@@ -119,7 +121,7 @@ class Scene1 extends Phaser.Scene {
         if (!tile || this.columnLocks.isLocked(tile.position.x)) return;
 
         const selectedTileId = this.boardView.selectedTileId;
-        if (selectedTileId === tile.id) {
+        if (tile.type === "coin" || selectedTileId === tile.id) {
             void this.runTap(tile.position);
             return;
         }

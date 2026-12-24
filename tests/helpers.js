@@ -30,7 +30,9 @@ export function createBoardFromRows(rows, registry = createRegistry()) {
     rows.forEach((row, y) => {
         row.forEach((value, x) => {
             if (value === null) return;
-            if (value === "B") {
+            if (value === "C") {
+                board.createCoinTile({ x, y });
+            } else if (value === "B") {
                 board.createSpecialTile("bomb", { x, y });
             } else if (value === "H" || value === "V") {
                 board.createSpecialTile("rocket", { x, y }, {

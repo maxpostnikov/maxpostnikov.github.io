@@ -1,3 +1,5 @@
+import createCoinMesh from "./createCoinMesh.js";
+
 /** Renders logical board events with Phaser sprites and tweens. */
 export default class PhaserBoardView {
     constructor({
@@ -21,6 +23,62 @@ export default class PhaserBoardView {
         this.hintTween = null;
     }
 
+    createCoinCounter() {
+        // Canvas antialiases the curves even when the WebGL framebuffer has no MSAA.
+        const textures = this.scene.textures;
+        const density = Math.ceil(this.scene.cameras.main.zoom);
+        const key = `coin-panel-${density}`;
+        if (!textures.exists(key)) {
+            const panel = textures.createCanvas(key, 144 * density, 54 * density);
+            const ctx = panel.getContext();
+            ctx.scale(density, density);
+            ctx.beginPath();
+            ctx.roundRect(2, 2, 140, 50, 25);
+            ctx.fillStyle = "rgba(48, 25, 20, 0.9)";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "rgba(233, 169, 87, 0.8)";
+            ctx.stroke();
+            panel.refresh();
+        }
+        this.scene.add.image(80, 40, key).setDisplaySize(144, 54).setDepth(5);
+        this.coinIcon = createCoinMesh(this.scene, 36, 40).setDepth(6);
+        this.coinIcon.setScale(52 / this.coinIcon.frame.width);
+        this.coinLabel = this.scene.add.text(100, 40, "0", {
+            fontFamily: "Arial, sans-serif", fontStyle: "bold", fontSize: "28px",
+            color: "#fff2cc", resolution: this.scene.cameras.main.zoom
+        }).setOrigin(0.5).setDepth(6);
+        this.displayedCoins = 0;
+    }
+
+    async flyCoin(sprite) {
+        sprite.idleTilt.stop();
+        sprite.setDepth(7);
+        const { x, y, rotateY, scaleX } = sprite;
+        const dx = x - this.coinIcon.x;
+        const dy = y - this.coinIcon.y;
+        const distance = Math.hypot(dx, dy);
+        // Bow horizontal paths downward and vertical paths to the right.
+        const bend = (dx > dy ? -1 : 1) * Math.min(0.32, 150 / distance);
+        const flight = { progress: 0 };
+        await this.tween({
+            targets: flight,
+            progress: 1,
+            duration: 480 + Math.min(160, distance * 0.2),
+            ease: "Cubic.easeInOut",
+            onUpdate: () => {
+                const t = flight.progress;
+                const arc = 4 * bend * t * (1 - t);
+                sprite.setPosition(x - dx * t + dy * arc, y - dy * t - dx * arc);
+                sprite.rotateY = rotateY * (1 - t);
+                sprite.setScale(scaleX + (this.coinIcon.scaleX - scaleX) * t);
+            }
+        });
+        // Disjoint columns can finish in any order. Count each arrival individually.
+        this.coinLabel.setText(String(++this.displayedCoins));
+        this.coinLabel.setScale(Math.min(1, 76 / this.coinLabel.width));
+    }
+
     createInitialTiles() {
         this.board.getAllTiles().forEach(tile => {
             this.createSprite(tile.snapshot());
@@ -29,15 +87,24 @@ export default class PhaserBoardView {
 
     createSprite(tile, { scale = this.tileScale } = {}) {
         const pixel = this.positionToPixel(tile.position);
-        const sprite = this.scene.add.sprite(
-            pixel.x,
-            pixel.y,
-            tile.appearance.texture,
-            tile.appearance.frame
-        );
+        const sprite = tile.type === "coin"
+            ? createCoinMesh(this.scene, pixel.x, pixel.y)
+            : this.scene.add.sprite(pixel.x, pixel.y, tile.appearance.texture, tile.appearance.frame);
         sprite.setScale(scale);
         sprite.setInteractive();
         sprite.tileId = tile.id;
+        sprite.isCoin = tile.type === "coin";
+        if (sprite.isCoin) {
+            const tilt = tile.position.x % 2 ? 24 : -24;
+            sprite.idleTilt = this.scene.tweens.add({
+                targets: sprite,
+                rotateY: { from: -tilt, to: tilt },
+                duration: 1800 + (tile.position.y % 4) * 100,
+                ease: "Sine.easeInOut",
+                yoyo: true,
+                repeat: -1
+            });
+        }
         this.group.add(sprite);
         this.sprites.set(tile.id, sprite);
         return sprite;
@@ -143,6 +210,7 @@ export default class PhaserBoardView {
         }
         await Promise.all(tiles.map(tile => {
             const sprite = this.getSprite(tile.id);
+            if (sprite?.isCoin) return this.flyCoin(sprite);
             // Effects can finish a tile's disappearance before this final cleanup.
             if (!sprite || !sprite.visible) return Promise.resolve();
             return this.tween({
@@ -168,17 +236,33 @@ export default class PhaserBoardView {
     }
 
     async refillTiles(entries) {
-        await Promise.all(entries.map(entry => {
+        let clip;
+        let mask;
+        await Promise.all(entries.map(async entry => {
             const sprite = this.createSprite(entry.tile);
             const target = this.positionToPixel(entry.tile.position);
-            sprite.y = -this.tileHeight * (entry.entryIndex + 1);
-            return this.tween({
+            const top = this.board.firstRow(entry.tile.position.x) * this.tileHeight;
+            sprite.y = top - this.tileHeight * (entry.entryIndex + 1);
+            if (top) {
+                // Share the clip across this batch, including simultaneous drops.
+                if (!mask) {
+                    clip = this.scene.make.graphics({ add: false });
+                    clip.fillStyle(0xffffff).fillRect(0, top,
+                        this.board.cols * this.tileWidth, this.board.rows * this.tileHeight);
+                    mask = clip.createGeometryMask();
+                }
+                sprite.setMask(mask);
+            }
+            await this.tween({
                 targets: sprite,
                 y: target.y,
                 duration: 400,
                 ease: "Bounce.easeOut"
             });
+            if (top) sprite.clearMask();
         }));
+        mask?.destroy();
+        clip?.destroy();
     }
 
     async playResize({ removed, moves, added }) {
@@ -252,6 +336,7 @@ export default class PhaserBoardView {
     destroySprite(tileId) {
         const sprite = this.getSprite(tileId);
         if (!sprite) return;
+        sprite.idleTilt?.stop();
         sprite.destroy();
         this.sprites.delete(tileId);
     }

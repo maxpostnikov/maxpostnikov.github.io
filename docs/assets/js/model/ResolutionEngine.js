@@ -4,6 +4,7 @@ import { collectEventColumns } from "./BoardEventColumns.js";
 export default class ResolutionEngine {
     constructor({ board, matchAnalyzer, specialTileRegistry, maxCascades = 100 }) {
         this.board = board;
+        this.coins = 0;
         this.matchAnalyzer = matchAnalyzer;
         this.specialTileRegistry = specialTileRegistry;
         this.maxCascades = maxCascades;
@@ -310,6 +311,11 @@ export default class ResolutionEngine {
 
         initialTiles.forEach(tile => {
             addClearTile(tile, ActivationTrigger.MATCH_CLEAR, 0);
+            const { x, y } = tile.position;
+            for (const position of [{ x: x - 1, y }, { x: x + 1, y }, { x, y: y - 1 }, { x, y: y + 1 }]) {
+                const neighbor = this.board.get(position);
+                if (neighbor?.type === "coin") clearTiles.set(neighbor.id, neighbor);
+            }
         });
         seedActivations.forEach(({ tile, plan, trigger }) => {
             addPlan(tile, plan, trigger, 0);
@@ -359,7 +365,7 @@ export default class ResolutionEngine {
         const affectedColumns = new Set(
             removedTiles.map(tile => tile.position.x)
         );
-        this.board.removeTiles(removedTiles);
+        this.coins += this.board.removeTiles(removedTiles).filter(tile => tile.type === "coin").length;
 
         const spawned = [];
         spawnCandidates.forEach(candidate => {

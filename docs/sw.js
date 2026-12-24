@@ -1,4 +1,4 @@
-const CACHE_NAME = 'match3-v56';
+const CACHE_NAME = 'match3-v61';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/effects/SpriteDisplacements.js',
   './assets/js/effects/playEffectClock.js',
   './assets/js/model/BoardModel.js',
+  './assets/js/model/CoinTile.js',
   './assets/js/model/BoardEventColumns.js',
   './assets/js/model/ColumnLockManager.js',
   './assets/js/model/MatchAnalyzer.js',
@@ -39,6 +40,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/specials/rocket/RocketWaveProfile.js',
   './assets/js/specials/rocket/registerRocketPlugin.js',
   './assets/js/view/PhaserBoardView.js',
+  './assets/js/view/createCoinMesh.js',
   './assets/js/view/DisplayMetrics.js',
   './assets/images/background.png',
   './assets/images/gems.png',

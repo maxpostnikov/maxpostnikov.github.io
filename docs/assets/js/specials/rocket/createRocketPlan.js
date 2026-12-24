@@ -20,7 +20,9 @@ export default function createRocketPlan({
                 x: origin.x + (horizontal ? 0 : offset),
                 y: origin.y + (horizontal ? offset : 0)
             };
-            if (!board.isValid(lineOrigin)) continue;
+            // A combo line can start in the counter cutout and still hit playable cells.
+            if (lineOrigin.x < 0 || lineOrigin.x >= board.cols ||
+                lineOrigin.y < 0 || lineOrigin.y >= board.rows) continue;
 
             const from = horizontal ? { x: 0, y: lineOrigin.y } : { x: lineOrigin.x, y: 0 };
             const to = horizontal
