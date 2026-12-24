@@ -1,4 +1,4 @@
-const CACHE_NAME = 'match3-v65';
+const CACHE_NAME = 'match3-v66';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

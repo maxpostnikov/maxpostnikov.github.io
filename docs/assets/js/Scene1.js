@@ -340,9 +340,10 @@ class Scene1 extends Phaser.Scene {
             this.boardView.clearSelection();
         }
 
-        const releaseFinished = completedCount => {
+        const releaseFinished = (completedCount, settledColumn) => {
             const finished = new Set();
             for (const [column, lastIndex] of remaining) {
+                if (settledColumn !== undefined && column !== settledColumn) continue;
                 if (lastIndex >= completedCount) continue;
                 finished.add(column);
                 remaining.delete(column);
@@ -350,7 +351,7 @@ class Scene1 extends Phaser.Scene {
             if (!finished.size) return;
             this.columnLocks.unlock(finished);
             this.events.emit("columns-unlocked", finished);
-            if (remaining.size && !this.pendingBoardCheck) {
+            if ((remaining.size || settledColumn !== undefined) && !this.pendingBoardCheck) {
                 // Combine simultaneous releases and scan against the latest lock set.
                 this.pendingBoardCheck = true;
                 this.pendingBoardCheckTrigger = "column-unlock";

@@ -10,9 +10,9 @@ export default class EffectRegistry {
         this.players.set(type, player);
     }
 
-    async playChain(stages, boardView, scene) {
-        const schedule = stages.length > 1 && this.scheduleChain(stages);
-        if (schedule) return this.play(schedule, boardView, scene);
+    async playChain(stages, boardView, scene, onColumnReady) {
+        const schedule = stages.length === 1 ? stages[0] : this.scheduleChain(stages);
+        if (schedule) return this.play(schedule, boardView, scene, onColumnReady);
 
         // Preserve sequential playback for plugins without a contact timing model.
         for (const stage of stages) await this.play(stage, boardView, scene);
@@ -50,7 +50,7 @@ export default class EffectRegistry {
         return scheduled;
     }
 
-    async play(effectEvents, boardView, scene) {
+    async play(effectEvents, boardView, scene, onColumnReady) {
         const eventsByType = new Map();
 
         effectEvents.forEach(event => {
@@ -62,10 +62,24 @@ export default class EffectRegistry {
         // different players cross the same cell at different times.
         const firstHits = new Map();
         const times = new Map();
+        const deadlines = new Map();
         for (const event of effectEvents) {
             const player = this.players.get(event.type);
-            if (!player?.contacts) continue;
-            for (const { tileId, delay } of player.contacts(event)) {
+            if (!player?.contacts) {
+                onColumnReady = null;
+                continue;
+            }
+            for (const { tileId, delay, position, endDelay } of player.contacts(event)) {
+                // Every crossing must pass before gravity, even when a different
+                // effect owns the first hit. Each player has its own tween clock.
+                if (!position || !Number.isFinite(endDelay)) onColumnReady = null;
+                if (onColumnReady) {
+                    const x = position.x;
+                    if (!deadlines.has(x)) deadlines.set(x, new Map());
+                    const byType = deadlines.get(x);
+                    const end = (event.startMs ?? 0) + endDelay;
+                    byType.set(event.type, Math.max(byType.get(event.type) ?? 0, end));
+                }
                 const time = (event.startMs ?? 0) + delay;
                 if (times.get(tileId) <= time) continue;
                 times.set(tileId, time);
@@ -78,7 +92,16 @@ export default class EffectRegistry {
             if (!player) {
                 throw new Error(`No effect player is registered for "${type}".`);
             }
-            await player.play(events, boardView, scene, effectEvents, firstHits);
+            const advance = elapsed => {
+                for (const [x, byType] of deadlines) {
+                    if (byType.get(type) <= elapsed) byType.delete(type);
+                    if (byType.size) continue;
+                    deadlines.delete(x);
+                    onColumnReady(x);
+                }
+            };
+            await player.play(events, boardView, scene, effectEvents, firstHits,
+                onColumnReady ? advance : undefined);
         }));
     }
 }

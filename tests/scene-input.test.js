@@ -6,6 +6,7 @@ import MatchAnalyzer from "../docs/assets/js/model/MatchAnalyzer.js";
 import ResolutionEngine from "../docs/assets/js/model/ResolutionEngine.js";
 import ColumnLockManager from "../docs/assets/js/model/ColumnLockManager.js";
 import PhaserBoardView from "../docs/assets/js/view/PhaserBoardView.js";
+import EffectRegistry from "../docs/assets/js/effects/EffectRegistry.js";
 import { createBoardFromRows } from "./helpers.js";
 
 // Scene input uses the real model and handlers; only the Phaser base/view are stubbed.
@@ -202,6 +203,69 @@ test("a settled rocket column can be reused while a narrower cascade is playing"
     secondRocket.resolve();
     await second;
     assert.equal(scene.columnLocks.hasAny(), false);
+});
+
+test("overlapping effects release only landed columns with no later cascade", async () => {
+    const { scene } = sceneFixture([[0, 1, 2]]);
+    scene.events = new EventEmitter();
+    scene.activeResolutions = 0;
+    scene.resolutionEngine = { resolveCurrentMatches: () => [] };
+    const registry = new EffectRegistry();
+    const clocks = {};
+    for (const type of ["line", "burst"]) {
+        const clock = clocks[type] = Promise.withResolvers();
+        registry.register(type, {
+            contacts: event => event.hitTiles,
+            play(events, view, scene, wave, hits, advance) {
+                clock.advance = advance;
+                return clock.promise;
+            }
+        });
+    }
+    const landed = Promise.withResolvers();
+    const clearing = [];
+    Object.assign(scene.boardView, {
+        scene, effectRegistry: registry,
+        playEvents: PhaserBoardView.prototype.playEvents,
+        playEvent(event) {
+            if (event.type === "clear") clearing.push(event.tiles[0].position.x);
+            if (event.type === "refill" && event.tiles[0].tile.position.x === 0) return landed.promise;
+        }
+    });
+    const tiles = scene.board.getAllTiles().map(tile => tile.snapshot());
+    const hit = (x, delay, endDelay) => ({
+        tileId: tiles[x].id, position: tiles[x].position, delay, endDelay
+    });
+    const playback = scene.playResolutionEvents([
+        { type: "effects", effects: [{
+            type: "line", sourceTileId: tiles[0].id,
+            hitTiles: [hit(0, 0, 50), hit(1, 20, 70), hit(2, 30, 80)]
+        }] },
+        { type: "activate" },
+        { type: "effects", effects: [{
+            type: "burst", sourceTileId: tiles[1].id, hitTiles: [hit(1, 0, 100)]
+        }] },
+        { type: "clear", tiles },
+        { type: "refill", tiles: tiles.map(tile => ({ tile })) },
+        { type: "clear", tiles: [tiles[2]] }
+    ], { requestBoardCheck: false });
+    clocks.line.advance(80);
+    clocks.burst.advance(119);
+    await setImmediate();
+    assert.deepEqual(clearing, [0, 2]);
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0, 1, 2]));
+    landed.resolve();
+    await setImmediate();
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([1, 2]));
+    scene.columnLocks.lock([0]); // A new action reuses the first column.
+    clocks.burst.advance(120);
+    await setImmediate();
+    assert.deepEqual(clearing, [0, 2, 1]);
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0, 2]));
+    clocks.line.resolve();
+    clocks.burst.resolve();
+    await playback;
+    assert.deepEqual(scene.columnLocks.snapshot(), new Set([0]));
 });
 
 test("drop and refill start together and report progress only after both land", async () => {

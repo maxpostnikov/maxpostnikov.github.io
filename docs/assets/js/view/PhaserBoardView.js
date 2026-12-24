@@ -1,5 +1,61 @@
 import createCoinMesh from "./createCoinMesh.js";
 
+// Gravity never moves a tile sideways. Preserve the engine's event order and
+// refill entry indices while giving each column its own landing animation.
+function splitByColumn(events) {
+    const columns = new Map();
+    for (const event of events) {
+        const key = event.type === "drop" ? "moves" : "tiles";
+        const parts = new Map();
+        for (const entry of event[key]) {
+            const x = (entry.to ?? entry.tile?.position ?? entry.position).x;
+            if (!parts.has(x)) parts.set(x, []);
+            parts.get(x).push(entry);
+        }
+        for (const [x, entries] of parts) {
+            if (!columns.has(x)) columns.set(x, []);
+            columns.get(x).push({ ...event, [key]: entries });
+        }
+    }
+    return columns;
+}
+
+async function playEffectWave(view, stages, events, start, onProgress) {
+    if (events[start]?.type !== "clear") {
+        await view.effectRegistry.playChain(stages, view, view.scene);
+        return start;
+    }
+    let end = start + 1;
+    if (events[end]?.type === "spawn-special") end++;
+    if (events[end]?.type === "drop") end++;
+    if (events[end]?.type === "refill") end++;
+
+    let columns;
+    const landings = [];
+    let failure;
+    const settle = x => {
+        columns ??= splitByColumn(events.slice(start, end));
+        const steps = columns.get(x);
+        if (!steps) return;
+        columns.delete(x);
+        view.scene.events.emit("columns-settling", new Set([x]));
+        // Observe errors immediately, even if other effects are still running.
+        landings.push(view.playEvents(steps)
+            .then(() => onProgress?.(end, x))
+            .catch(error => { failure ??= error; }));
+    };
+    try {
+        await view.effectRegistry.playChain(stages, view, view.scene, settle);
+        // Untimed players leave the whole wave for the normal playback loop.
+        if (!columns) return start;
+        for (const x of columns.keys()) settle(x);
+    } finally {
+        await Promise.all(landings);
+    }
+    if (failure) throw failure;
+    return end;
+}
+
 /** Renders logical board events with Phaser sprites and tweens. */
 export default class PhaserBoardView {
     constructor({
@@ -158,7 +214,7 @@ export default class PhaserBoardView {
                 const next = events[i++];
                 if (next.type === "effects") stages.push(next.effects);
             }
-            await this.effectRegistry.playChain(stages, this, this.scene);
+            i = await playEffectWave(this, stages, events, i, onProgress);
             onProgress?.(i);
         }
     }

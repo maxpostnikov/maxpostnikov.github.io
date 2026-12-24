@@ -25,11 +25,16 @@ must not add type-specific branches to `BoardModel`, `ResolutionEngine`, or
    milliseconds. For a chain of these players the registry computes each
    source's earliest hit across all paths and passes `startMs` relative to the
    wave start. The optional fourth argument contains all effects in that wave.
-   Other players retain sequential stages. Gravity and refill wait for all players.
+   Other players retain sequential stages. For per-column gravity, include
+   `position` and `endDelay` on every direct contact, including the source.
+   Measure both delays from that effect's start. After rendering each frame,
+   call the optional sixth argument `onFrame?.(elapsed)` with milliseconds
+   since the wave began. Gravity waits for every player hitting that column
+   to finish its last impact. Untimed waves retain full-wave playback.
    Effects list all displaced tiles in `affectedTiles`. By default these columns
    are locked. Effects that provide `hitTiles` lock only direct hits for their
-   effect, and must yield side motion to busy columns and new `columns-locked`
-   events. Moves, clears and refills always lock their own columns.
+   effect, and must yield side motion to busy columns and to `columns-locked`
+   and `columns-settling` events. Moves, clears and refills always lock their own columns.
 5. Export one registration function that registers the tile class and its rules
    with `SpecialTileRegistry`, then registers effect players with
    `EffectRegistry`. Call that function once from `Scene1.create()`.

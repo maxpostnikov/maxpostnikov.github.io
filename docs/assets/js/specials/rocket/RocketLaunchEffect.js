@@ -41,12 +41,13 @@ export default class RocketLaunchEffect {
                 if (tile.position[side] !== line.origin[side]) continue;
                 const distance = Math.abs(tile.position[axis] - line.origin[axis]);
                 const delay = WINDUP_MS + travelTime(line, axis, Math.max(0, distance - CONTACT_EXTENT));
-                yield { ...tile, horizontal, delay };
+                const endDelay = Math.min(delay + HIT_DURATION_MS, LAUNCH_DURATION_MS);
+                yield { ...tile, horizontal, delay, endDelay };
             }
         }
     }
 
-    async play(events, boardView, scene, waveEvents = events, firstHits) {
+    async play(events, boardView, scene, waveEvents = events, firstHits, onFrame) {
         const objects = new Set();
         const savedSprites = new Map();
         const launches = [];
@@ -70,12 +71,12 @@ export default class RocketLaunchEffect {
                 for (const id of [event.sourceTileId, ...(event.consumedTileIds ?? [])]) {
                     sources.set(id, start);
                 }
-                for (const { tileId, delay, horizontal, isSpecial } of this.contacts(event)) {
+                for (const { tileId, delay, endDelay, horizontal, isSpecial } of this.contacts(event)) {
                     const at = start + delay;
                     if (isSpecial || (firstHits && firstHits.get(tileId) !== event) || hits.get(tileId)?.at <= at) continue;
                     hits.set(tileId, {
                         tileId, at, horizontal,
-                        duration: Math.min(HIT_DURATION_MS, LAUNCH_DURATION_MS - delay)
+                        duration: endDelay - delay
                     });
                 }
             }
@@ -191,6 +192,7 @@ export default class RocketLaunchEffect {
                     if (progress === 1) sprite.setVisible(false);
                 });
                 wave.update(elapsed);
+                onFrame?.(elapsed);
             };
 
             completed = await playEffectClock(scene, duration, render);

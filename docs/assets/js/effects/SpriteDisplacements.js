@@ -13,6 +13,7 @@ export default class SpriteDisplacements {
             });
         };
         scene.events.on("columns-locked", this.releaseColumns);
+        scene.events.on("columns-settling", this.releaseColumns);
     }
 
     claim(sprite, column) {
@@ -35,6 +36,7 @@ export default class SpriteDisplacements {
 
     finish() {
         this.scene.events.off("columns-locked", this.releaseColumns);
+        this.scene.events.off("columns-settling", this.releaseColumns);
         this.origins.forEach((origin, sprite) => this.restore(sprite, origin));
     }
 }

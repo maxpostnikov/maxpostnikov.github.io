@@ -60,13 +60,13 @@ function drawBurst(graphics, { x, y }, radius, age, cell) {
 
 export default class BombExplosionEffect {
     *contacts(event) {
-        for (const tile of event.affectedTiles) {
-            const distance = ring(event.origin, tile.position);
-            if (distance <= event.radius) yield { tileId: tile.tileId, delay: distance * RING_MS };
+        for (const tile of event.hitTiles) {
+            const delay = ring(event.origin, tile.position) * RING_MS;
+            yield { ...tile, delay, endDelay: delay + POP_MS };
         }
     }
 
-    async play(events, boardView, scene, waveEvents = events, firstHits) {
+    async play(events, boardView, scene, waveEvents = events, firstHits, onFrame) {
         const fixed = new Set(waveEvents.flatMap(event => [
             event.sourceTileId, ...(event.consumedTileIds ?? [])
         ]));
@@ -145,6 +145,7 @@ export default class BombExplosionEffect {
                 const scale = (1 + 0.2 * Math.sin(Math.PI * t)) * (1 - t * t);
                 sprite.setScale(original.scaleX * scale, original.scaleY * scale);
             });
+            onFrame?.(elapsed);
         };
         try {
             completed = await playEffectClock(scene, duration, render);

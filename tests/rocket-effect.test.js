@@ -4,6 +4,7 @@ import test from "node:test";
 import RocketLaunchEffect from "../docs/assets/js/specials/rocket/RocketLaunchEffect.js";
 import { waveStrength } from "../docs/assets/js/specials/rocket/RocketWaveProfile.js";
 import PhaserBoardView from "../docs/assets/js/view/PhaserBoardView.js";
+import EffectRegistry from "../docs/assets/js/effects/EffectRegistry.js";
 import { ActivationTrigger } from "../docs/assets/js/model/Tile.js";
 import { createBoardFromRows } from "./helpers.js";
 
@@ -483,6 +484,32 @@ test("a chained rocket stays visible until contact and launches while the first 
     advance(641);
     await playing;
     assert.ok(objects.every(o => o.destroyed));
+});
+
+test("a rocket releases its wake to gravity before the projectile exits", async () => {
+    const { event, scene, view, advance, spriteAt } = fixture("horizontal");
+    const registry = new EffectRegistry();
+    registry.register(event.type, new RocketLaunchEffect());
+    const ready = [];
+    const falling = spriteAt(3, 2);
+    const playing = registry.playChain([[event]], view, scene, x => {
+        ready.push(x);
+        scene.events.emit("columns-settling", new Set([x]));
+    });
+    advance(180);
+    assert.deepEqual(ready, []);
+    assert.notEqual(falling.y, 200);
+    advance(191);
+    assert.deepEqual(ready, [3]);
+    assert.equal(falling.y, 200);
+    falling.y = 230;
+    advance(300);
+    assert.equal(falling.y, 230);
+    advance(500);
+    await playing;
+    assert.equal(falling.y, 230);
+    assert.equal(scene.events.listenerCount("columns-settling"), 0);
+    assert.deepEqual(ready.sort(), [0, 1, 2, 3, 4, 5, 6]);
 });
 
 test("vertical wakes skip busy columns and yield displaced sprites before a new move", async () => {
