@@ -23,6 +23,7 @@ function sceneFixture(rows = [["B", "B", 1], [1, 2, 3]]) {
     scene.cameras = { main: { getWorldPoint: (x, y) => ({ x, y }) } };
     scene.boardView = {
         selectedTileId: null,
+        clearHint() {},
         select(id) { this.selectedTileId = id; },
         clearSelection() { this.selectedTileId = null; }
     };
@@ -111,3 +112,47 @@ for (const reason of ["cancelled", "outside", "replaced", "locked", "expired", "
         assert.equal(scene.pointerGesture, null);
     });
 }
+
+test("idle hints pause during gestures and restart after input", () => {
+    const { scene } = sceneFixture();
+    const hints = [];
+    scene.hintIdleMs = scene.wrongSwaps = 0;
+    scene.resolutionEngine = { findHint: () => [1, 2] };
+    scene.boardView.showHint = ids => hints.push(ids);
+    scene.update(0, 5900);
+    scene.handlePointerDown({ id: 0, x: 40, y: 40, time: 0 });
+    scene.update(0, 6000);
+    scene.cancelPointerGesture({ id: 0 });
+    scene.update(0, 5999);
+    assert.deepEqual(hints, []);
+    scene.update(0, 1);
+    assert.deepEqual(hints, [[1, 2]]);
+});
+
+test("three reverted swaps trigger a hint after playback and success resets the count", async () => {
+    const { scene } = sceneFixture();
+    let hints = 0;
+    scene.hintIdleMs = scene.wrongSwaps = 0;
+    scene.boardView.showHint = () => hints++;
+    scene.resolutionEngine = {
+        findHint: () => [1, 2],
+        dispatchSwap: () => ({ accepted: false, events: [{ type: "revert" }] })
+    };
+    scene.playResolutionEvents = async () => {};
+    const swap = () => Scene1.prototype.runSwap.call(scene, { x: 0, y: 1 }, { x: 1, y: 1 });
+    await swap();
+    await swap();
+    scene.update(0, 16);
+    assert.equal(hints, 0);
+    await swap();
+    scene.activeResolutions = 1;
+    scene.update(0, 16);
+    assert.equal(hints, 0);
+    scene.activeResolutions = 0;
+    scene.update(0, 16);
+    assert.equal(hints, 1);
+    await swap();
+    scene.resolutionEngine.dispatchSwap = () => ({ accepted: true, events: [] });
+    await swap();
+    assert.equal(scene.wrongSwaps, 0);
+});

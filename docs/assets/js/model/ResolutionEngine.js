@@ -9,6 +9,50 @@ export default class ResolutionEngine {
         this.maxCascades = maxCascades;
     }
 
+    // On a settled board every new run passes through a swapped cell.
+    findHint(random = Math.random) {
+        const matches = [];
+        const specials = [];
+        for (const fromA of this.board.positions()) {
+            const tileA = this.board.get(fromA);
+            if (!tileA || tileA.isSpecial) continue;
+            const { x, y } = fromA;
+            for (const fromB of [{ x: x + 1, y }, { x, y: y + 1 }]) {
+                const tileB = this.board.get(fromB);
+                if (!tileB || tileB.isSpecial || tileA.matchKey === tileB.matchKey) continue;
+
+                this.board.swap(fromA, fromB);
+                try {
+                    const analysis = this.matchAnalyzer.analyze(this.board, {
+                        through: [fromA, fromB]
+                    });
+                    const clusters = analysis.clusters.filter(cluster =>
+                        cluster.tiles.includes(tileA) || cluster.tiles.includes(tileB)
+                    );
+                    if (!clusters.length) continue;
+                    const context = {
+                        trigger: ActivationTrigger.SWAP,
+                        cascadeDepth: 0,
+                        analysis,
+                        swap: {
+                            tileAId: tileA.id, tileBId: tileB.id,
+                            fromA, fromB, toA: fromB, toB: fromA
+                        }
+                    };
+                    const createsSpecial = clusters.some(cluster =>
+                        this.specialTileRegistry.evaluateCreation(cluster, context)
+                    );
+                    const pool = createsSpecial ? specials : matches;
+                    pool.push([tileA.id, tileB.id]);
+                } finally {
+                    this.board.swap(fromA, fromB);
+                }
+            }
+        }
+        const pool = specials.length ? specials : matches;
+        return pool.length ? pool[Math.floor(random() * pool.length)] : null;
+    }
+
     dispatchSwap(positionA, positionB, context = {}) {
         const fromA = { ...positionA };
         const fromB = { ...positionB };

@@ -18,6 +18,7 @@ export default class PhaserBoardView {
         this.sprites = new Map();
         this.selectedTileId = null;
         this.wiggleTween = null;
+        this.hintTween = null;
     }
 
     createInitialTiles() {
@@ -185,6 +186,36 @@ export default class PhaserBoardView {
         removed.forEach(tile => this.destroySprite(tile.id));
         await this.moveSprites(moves, 400);
         await this.refillTiles(added);
+    }
+
+    showHint(tileIds) {
+        this.clearHint();
+        const [a, b] = tileIds.map(id => this.getSprite(id));
+        if (!a || !b) return;
+        const dx = (b.x - a.x) * 0.1;
+        const dy = (b.y - a.y) * 0.1;
+        const ax = a.x, ay = a.y, bx = b.x, by = b.y;
+        const nudge = amount => {
+            a.setPosition(ax + dx * amount, ay + dy * amount);
+            b.setPosition(bx - dx * amount, by - dy * amount);
+        };
+        this.hintTween = this.scene.tweens.addCounter({
+            from: 0, to: 1, duration: 150, ease: "Sine.easeInOut",
+            yoyo: true, repeat: 2,
+            onUpdate: tween => nudge(tween.getValue()),
+            onStop: () => nudge(0),
+            onComplete: () => {
+                nudge(0);
+                this.hintTween = null;
+            }
+        });
+    }
+
+    clearHint() {
+        if (this.hintTween) {
+            this.hintTween.stop();
+            this.hintTween = null;
+        }
     }
 
     select(tileId) {

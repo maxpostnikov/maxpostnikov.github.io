@@ -3,11 +3,12 @@ function positionKey({ x, y }) {
 }
 
 export default class MatchAnalyzer {
-    analyze(board, { blockedColumns = new Set() } = {}) {
+    analyze(board, { blockedColumns = new Set(), through } = {}) {
         const runs = [];
         let order = 0;
 
         for (let y = 0; y < board.rows; y++) {
+            if (through && !through.some(position => position.y === y)) continue;
             const line = [];
             for (let x = 0; x < board.cols; x++) {
                 line.push(
@@ -18,6 +19,7 @@ export default class MatchAnalyzer {
         }
 
         for (let x = 0; x < board.cols; x++) {
+            if (through && !through.some(position => position.x === x)) continue;
             if (blockedColumns.has(x)) continue;
             const line = [];
             for (let y = 0; y < board.rows; y++) {

@@ -11,6 +11,9 @@ import registerRocketPlugin from "./specials/rocket/registerRocketPlugin.js";
 import PhaserBoardView from "./view/PhaserBoardView.js";
 import { configureCamera } from "./view/DisplayMetrics.js";
 
+const HINT_DELAY_MS = 6000;
+const WRONG_SWAP_LIMIT = 3;
+
 class Scene1 extends Phaser.Scene {
     constructor() {
         super("bootGame");
@@ -33,6 +36,8 @@ class Scene1 extends Phaser.Scene {
         this.tileVisibilityThreshold = 1 / 3;
         this.columnLocks = new ColumnLockManager();
         this.activeResolutions = 0;
+        this.hintIdleMs = 0;
+        this.wrongSwaps = 0;
         this.resizeInProgress = false;
         this.pendingGameSize = null;
         this.pendingBoardCheck = false;
@@ -95,6 +100,19 @@ class Scene1 extends Phaser.Scene {
         });
     }
 
+    update(time, delta) {
+        if (this.pointerGesture || this.activeResolutions || this.flushingPendingWork ||
+            this.resizeInProgress || this.pendingGameSize || this.pendingBoardCheck) return;
+
+        this.hintIdleMs += delta;
+        if (this.hintIdleMs < HINT_DELAY_MS && this.wrongSwaps < WRONG_SWAP_LIMIT) return;
+
+        this.hintIdleMs = 0;
+        this.wrongSwaps = 0;
+        const hint = this.resolutionEngine.findHint();
+        if (hint) this.boardView.showHint(hint);
+    }
+
     handleTileTap(tileId) {
         if (this.resizeInProgress) return;
         const tile = this.board.getById(tileId);
@@ -136,6 +154,8 @@ class Scene1 extends Phaser.Scene {
             positionB,
             { blockedColumns }
         );
+        if (result.accepted) this.wrongSwaps = 0;
+        else if (result.events.some(event => event.type === "revert")) this.wrongSwaps++;
         await this.playResolutionEvents(result.events);
     }
 
@@ -152,6 +172,7 @@ class Scene1 extends Phaser.Scene {
         });
         this.boardView.clearSelection();
         if (result.accepted) {
+            this.wrongSwaps = 0;
             await this.playResolutionEvents(result.events);
         }
     }
@@ -163,6 +184,8 @@ class Scene1 extends Phaser.Scene {
     }
 
     handlePointerDown(pointer) {
+        this.hintIdleMs = 0;
+        this.boardView.clearHint();
         if (this.resizeInProgress || this.pointerGesture) return;
         const position = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         const cell = {
@@ -253,6 +276,9 @@ class Scene1 extends Phaser.Scene {
     }
 
     onResize() {
+        this.hintIdleMs = 0;
+        this.wrongSwaps = 0;
+        this.boardView.clearHint();
         this.pointerGesture = null;
         const gameSize = this.game.displayMetrics;
         configureCamera(this.cameras.main, gameSize);
