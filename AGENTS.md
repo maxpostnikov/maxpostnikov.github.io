@@ -2,6 +2,18 @@
 
 This is a web-based Match-3 game built using the Phaser 3 game engine. The project is hosted on GitHub Pages, with the source code located in the `docs/` directory. Gameplay rules live in rendering-independent model modules under `docs/assets/js/model/`; `Scene1.js` coordinates input, the engine, and the Phaser view.
 
+## Git Workflow
+
+At the start of every new thread, before making changes, sync this repository with `master` unless the user explicitly requests another branch.
+
+1. Check for local changes with `git status --short --branch` and run `git fetch origin`.
+2. Run `git switch master`. If local `master` does not exist, run `git switch --track -c master origin/master` instead.
+3. Run `git pull --ff-only origin master`.
+
+Work directly on `master`. Do not create other branches unless explicitly requested. When the user asks to push, run `git push origin master` unless they specify another destination.
+
+Never discard local changes or force-push. If synchronization fails, report the issue before proceeding.
+
 ## Project Structure
 
 *   `docs/index.html`: The main entry point of the game.
