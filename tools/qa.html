@@ -7,11 +7,12 @@
     <script>
         // Keep animation tuning fresh even when the browser reuses cached modules.
         // The plugin and QA resolve to the same fresh effect module.
-        const rocketEffect = '/docs/assets/js/specials/rocket/RocketLaunchEffect.js';
+        const effects = ['rocket/RocketLaunchEffect', 'bomb/BombExplosionEffect']
+            .map(path => '/docs/assets/js/specials/' + path + '.js');
         const imports = document.createElement('script');
         imports.type = 'importmap';
         imports.textContent = JSON.stringify({
-            imports: { [rocketEffect]: `${rocketEffect}?qa=${Date.now()}` }
+            imports: Object.fromEntries(effects.map(path => [path, `${path}?qa=${Date.now()}`]))
         });
         document.head.append(imports);
     </script>
@@ -37,6 +38,8 @@
             <button>Mixed chain</button><button>Four-match</button><button>Five-match</button>
             <button>Bomb</button><button>Bomb + bomb</button><button>Bomb chain</button>
             <button>L-match</button><button>T-match</button>
+            <button>Parallel rockets</button><button title="Requires at least six columns">Parallel bombs</button>
+            <button>Idle hint</button><button>Wrong moves hint</button>
         </div>
         <div>
             <button id="run" disabled>Run scenario</button>
@@ -60,6 +63,9 @@
         let density = null;
         let slow = false;
         let scenario = 'Horizontal';
+        let running = false;
+        const isHint = () => scenario.endsWith('hint');
+        const minCols = name => name === 'Parallel bombs' ? 6 : name === 'Five-match' ? 5 : 4;
         let scenarioAction = { from: { x: 1, y: 2 } };
         const header = document.querySelector('header');
         const status = document.querySelector('#status');
@@ -83,13 +89,12 @@
                 `${board.getAllTiles().filter(tile => tile.type === 'bomb').length} bombs · ` +
                 `${scene.columnLocks.snapshot().size} locked columns`;
             scenarioButtons.forEach(button => {
-                const requiredCols = button.textContent === 'Five-match' ? 5 : 4;
-                button.disabled = scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < requiredCols;
+                const requiredCols = minCols(button.textContent);
+                button.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < requiredCols;
                 button.setAttribute('aria-pressed', String(button.textContent === scenario));
             });
-            runButton.disabled = scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < 4 ||
-                (scenario === 'Five-match' && board.cols < 5) || !board.get(scenarioAction.from) ||
-                (scenarioAction.to && !board.get(scenarioAction.to));
+            runButton.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress ||
+                board.cols < minCols(scenario);
         }
 
         function actionFor(name) {
@@ -97,6 +102,12 @@
                 x: Math.floor(scene.board.cols / 2),
                 y: Math.floor(scene.board.rows / 2)
             };
+            if (name.startsWith('Parallel')) {
+                const gap = name === 'Parallel bombs' ? 5 : 1;
+                const x = Math.floor((scene.board.cols - gap - 1) / 2);
+                return { from: { x, y: center.y }, second: { x: x + gap, y: center.y } };
+            }
+            if (isHint()) return { from: { x: 0, y: 0 }, to: { x: 1, y: 0 } };
             if (name === 'Bomb' || name === 'Horizontal' || name === 'Vertical') return { from: center };
             if (name === 'Bomb + bomb') return { from: { x: center.x - 1, y: center.y }, to: center };
             if (name === 'Bomb chain') return { from: { x: center.x, y: center.y - 2 } };
@@ -110,6 +121,9 @@
             scenario = name;
             scenarioAction = actionFor(name);
             scene.pointerGesture = null;
+            scene.boardView.clearHint();
+            scene.hintIdleMs = scene.wrongSwaps = 0;
+            scene.checkHint = isHint();
             scene.boardView.clearSelection();
             [...scene.boardView.sprites.keys()].forEach(id => scene.boardView.destroySprite(id));
             scene.board.removeTiles(scene.board.getAllTiles());
@@ -127,7 +141,33 @@
                 kind === 'B' ? 'bomb' : 'rocket', { x, y },
                 { orientation: kind === 'H' ? 'horizontal' : 'vertical' }
             );
-            if (scene.board.cols >= 4) {
+            if (scene.board.cols >= minCols(name)) {
+                if (scenarioAction.second) {
+                    const bombs = name === 'Parallel bombs';
+                    for (const { x, y } of [scenarioAction.from, scenarioAction.second]) {
+                        special(x, y, bombs ? 'B' : 'V');
+                    }
+                    // Continue the board pattern above falling gems so a random
+                    // cascade cannot reserve the second special's column.
+                    scene.board.random = () => {
+                        const { board } = scene;
+                        for (let x = 0; x < board.cols; x++) {
+                            for (let y = 0; y < board.rows; y++) {
+                                if (!board.get({ x, y })) return (x + 2 * y + (bombs ? 2 : 0)) % 6 / 6;
+                            }
+                        }
+                        return 0;
+                    };
+                }
+                if (isHint()) {
+                    // Pink makes a rocket. Green has an ordinary three-match.
+                    for (const tile of scene.board.getAllTiles()) {
+                        const { x, y } = tile.position;
+                        const pink = (y === 2 && [0, 2, 3].includes(x)) || (y === 1 && x === 1);
+                        const green = y === 4 && [0, 1, 3].includes(x);
+                        tile.matchKey = tile.frame = pink ? 0 : green ? 5 : 1 + (x + 2 * y) % 4;
+                    }
+                }
                 if (name === 'Horizontal') special(scenarioAction.from.x, scenarioAction.from.y, 'H');
                 if (name === 'Vertical') special(scenarioAction.from.x, scenarioAction.from.y, 'V');
                 if (name === 'Rocket + rocket') { special(1, 2, 'H'); special(2, 2, 'V'); }
@@ -167,11 +207,35 @@
             instructions.textContent = to
                 ? `Run the scenario, or swipe from ${cellName(from)} to ${cellName(to)}.`
                 : `Run the scenario, or tap ${cellName(from)}.`;
+            if (scenarioAction.second) {
+                instructions.textContent = `Tap ${cellName(from)}, then ${cellName(scenarioAction.second)} during the first animation. Both should fire independently.`;
+            }
+            if (isHint()) {
+                instructions.textContent = (name === 'Idle hint' ? 'Wait 6 seconds.' :
+                    'Swap the first two gems in the top row three times.') +
+                    ' The pair in column 2, rows 2–3 should wiggle to suggest a pink rocket.';
+            }
             status.textContent = `Ready: ${name}. Select a scenario again to reset its board.`;
             describe();
         }
 
         class QAScene extends Scene1 {
+            update(time, delta) {
+                if (!this.checkHint) return super.update(time, delta);
+                const wrong = this.wrongSwaps;
+                const idle = this.hintIdleMs + delta;
+                super.update(time, delta);
+                if (!this.boardView.hintTween) {
+                    if (this.activeResolutions || this.pointerGesture || (wrong < 3 && idle < 6000)) return;
+                    status.textContent = 'Fail · No hint appeared at the expected trigger.';
+                } else {
+                    const triggered = scenario === 'Idle hint' ? idle >= 6000 && wrong === 0 : wrong === 3 && idle < 6000;
+                    status.textContent = !triggered ? 'Fail · Unexpected hint trigger.' :
+                        !this.correctPair ? 'Fail · Unexpected hint pair.' :
+                        `Pass · ${scenario} suggested the pink rocket ahead of the green three-match.`;
+                }
+                this.checkHint = false;
+            }
             preload() {
                 this.load.image('background', '/docs/assets/images/background.png');
                 this.load.spritesheet('gems', '/docs/assets/images/gems.png', {
@@ -181,6 +245,11 @@
             create() {
                 super.create();
                 scene = this;
+                const showHint = this.boardView.showHint.bind(this.boardView);
+                this.boardView.showHint = ids => {
+                    showHint(ids);
+                    this.correctPair = [1, 2].every(y => ids.includes(this.board.get({ x: 1, y }).id));
+                };
                 // Measure the player actually registered by the game, including
                 // slow motion, rather than displaying a separate timing constant.
                 const rocketPlayer = this.effectRegistry.players.get('rocket-launch');
@@ -239,11 +308,42 @@
             if (scene) describe();
         }
         scenarioButtons.forEach(button => { button.onclick = () => reset(button.textContent); });
-        runButton.onclick = () => {
-            if (scene.activeResolutions || scene.resizeInProgress) return;
-            const { from, to } = scenarioAction;
-            if (to) void scene.runSwap(from, to);
-            else void scene.runTap(from);
+        runButton.onclick = async () => {
+            if (runButton.disabled) return;
+            reset(scenario);
+            const { from, to, second } = scenarioAction;
+            running = true;
+            describe();
+            try {
+                if (second) {
+                    const first = scene.runTap(from);
+                    const firstColumns = scene.columnLocks.snapshot();
+                    const next = scene.runTap(second);
+                    const radius = scenario === 'Parallel bombs' ? 2 : 0;
+                    const allColumns = scene.columnLocks.snapshot();
+                    const parallel = scene.activeResolutions === 2 &&
+                        Array.from({ length: scene.board.cols }, (_, x) => x).every(x => {
+                            const left = Math.abs(x - from.x) <= radius;
+                            const right = Math.abs(x - second.x) <= radius;
+                            return firstColumns.has(x) === left && allColumns.has(x) === (left || right);
+                        });
+                    const count = allColumns.size;
+                    status.textContent = `Playing ${scenario} · ${scene.activeResolutions} concurrent actions · ${count} locked columns`;
+                    await Promise.all([first, next]);
+                    status.textContent = parallel && !scene.columnLocks.hasAny()
+                        ? `Pass · Both fired concurrently. All ${count} columns unlocked.`
+                        : 'Fail · Check concurrent actions and column locks.';
+                } else if (isHint()) {
+                    if (scenario === 'Wrong moves hint') {
+                        for (let i = 0; i < 3; i++) await scene.runSwap(from, to);
+                    }
+                    status.textContent = 'Waiting for the hint…';
+                } else if (to) await scene.runSwap(from, to);
+                else await scene.runTap(from);
+            } finally {
+                running = false;
+                describe();
+            }
         };
         document.querySelector('#density').onclick = event => {
             density = density === null ? 3 : density === 3 ? 1 : null;
