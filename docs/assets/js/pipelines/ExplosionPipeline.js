@@ -1,3 +1,5 @@
+import { screenFragmentHeader, screenVertexShader } from "./ScreenShader.js";
+
 // One vec4 per active shockwave keeps the shader within WebGL 1 limits.
 const MAX_BLASTS = 8;
 
@@ -6,13 +8,11 @@ export default class ExplosionPipeline extends Phaser.Renderer.WebGL.Pipelines.P
         super({
             game,
             name: "ExplosionPipeline",
+            vertShader: screenVertexShader,
             fragShader: `
-                precision mediump float;
-                uniform sampler2D uMainSampler;
-                uniform vec2 uResolution;
+                ${screenFragmentHeader}
                 uniform float uCount;
                 uniform vec4 uBlasts[${MAX_BLASTS}];
-                varying vec2 outTexCoord;
 
                 void main() {
                     vec2 uv = outTexCoord;

@@ -1,3 +1,4 @@
+import { screenFragmentHeader, screenVertexShader } from "./ScreenShader.js";
 import { WAVE_DEPTH, WAVE_PUSH, waveProfileGLSL } from "../specials/rocket/RocketWaveProfile.js";
 
 const MAX_TRAILS = 6;
@@ -8,14 +9,12 @@ export default class RocketWavePipeline extends Phaser.Renderer.WebGL.Pipelines.
         super({
             game,
             name: "RocketWavePipeline",
+            vertShader: screenVertexShader,
             fragShader: `
-                precision mediump float;
-                uniform sampler2D uMainSampler;
-                uniform vec2 uResolution;
+                ${screenFragmentHeader}
                 uniform float uCount;
                 uniform vec4 uTrails[${MAX_TRAILS}];
                 uniform vec4 uGeometry[${MAX_TRAILS}];
-                varying vec2 outTexCoord;
                 ${waveProfileGLSL}
 
                 void main(void) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'match3-v67';
+const CACHE_NAME = 'match3-v68';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -24,6 +24,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/model/Tile.js',
   './assets/js/pipelines/ExplosionPipeline.js',
   './assets/js/pipelines/RocketWavePipeline.js',
+  './assets/js/pipelines/ScreenShader.js',
   './assets/js/pipelines/WavePipeline.js',
   './assets/js/specials/bomb/BombCreationRule.js',
   './assets/js/specials/bomb/BombComboRule.js',

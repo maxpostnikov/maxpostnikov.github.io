@@ -1,3 +1,5 @@
+import { screenFragmentHeader, screenVertexShader } from "./ScreenShader.js";
+
 /**
  * WavePipeline
  * 
@@ -16,13 +18,11 @@ export default class WavePipeline extends Phaser.Renderer.WebGL.Pipelines.PostFX
         super({
             game: game,
             name: "WavePipeline",
+            vertShader: screenVertexShader,
             fragShader: `
-                precision mediump float;
-                uniform sampler2D uMainSampler;
-                uniform vec2 uResolution;   // Screen resolution in pixels (width, height)
+                ${screenFragmentHeader}
                 uniform float uWaveCenter;  // Current position of the wave center in "diagonal pixels"
                 uniform float uActive;      // 1.0 if the effect is active, 0.0 otherwise
-                varying vec2 outTexCoord;
 
                 void main(void) {
                     vec2 uv = outTexCoord;
