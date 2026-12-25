@@ -20,8 +20,8 @@
         html, body { margin: 0; background: #5a3a33; color: white; font: 14px system-ui; }
         header { padding: 12px; background: #241d21; }
         h1 { margin: 0 0 8px; font-size: 18px; }
-        button { padding: 7px 10px; margin: 2px; cursor: pointer; }
-        button:disabled { cursor: default; opacity: 0.5; }
+        button, select { padding: 7px 10px; margin: 2px; cursor: pointer; }
+        button:disabled, select:disabled { cursor: default; opacity: 0.5; }
         button[aria-pressed="true"] { background: #ffe6a1; }
         p { margin: 6px 0; }
         #metrics { color: #d6cbd0; }
@@ -31,17 +31,39 @@
 <body>
     <header>
         <h1>QA</h1>
-        <div id="scenarios">
-            <button>Horizontal</button><button>Vertical</button>
-            <button>Rocket + rocket</button><button>Rocket + bomb</button>
-            <button>Mixed chain</button><button>Four-match</button><button>Five-match</button>
-            <button>Bomb</button><button>Bomb + bomb</button><button>Bomb chain</button>
-            <button>L-match</button><button>T-match</button>
-            <button>Parallel rockets</button><button title="Requires at least six columns">Parallel bombs</button>
-            <button>Idle hint</button><button>Wrong moves hint</button>
+        <div>
+            <label for="scenarios">Scenario</label>
+            <select id="scenarios" disabled>
+                <optgroup label="Column locks">
+                    <option>Deferred swap</option>
+                    <option>Parallel rockets</option>
+                    <option title="Requires at least six columns">Parallel bombs</option>
+                </optgroup>
+                <optgroup label="Rockets and bombs">
+                    <option selected>Horizontal</option>
+                    <option>Vertical</option>
+                    <option>Rocket + rocket</option>
+                    <option>Rocket + bomb</option>
+                    <option>Mixed chain</option>
+                    <option>Bomb</option>
+                    <option>Bomb + bomb</option>
+                    <option>Bomb chain</option>
+                </optgroup>
+                <optgroup label="Special creation">
+                    <option>Four-match</option>
+                    <option>Five-match</option>
+                    <option>L-match</option>
+                    <option>T-match</option>
+                </optgroup>
+                <optgroup label="Hints">
+                    <option>Idle hint</option>
+                    <option>Wrong moves hint</option>
+                </optgroup>
+            </select>
+            <button id="run" disabled>Run scenario</button>
+            <button id="reset" disabled>Reset</button>
         </div>
         <div>
-            <button id="run" disabled>Run scenario</button>
             <button id="density">Density: device</button>
             <button id="slow" aria-pressed="false">Slow animation</button>
             <button id="highlight" aria-pressed="false">Highlight blocked columns</button>
@@ -64,7 +86,8 @@
         let scene;
         let density = null;
         let slow = false;
-        let scenario = 'Horizontal';
+        const scenarioSelect = document.querySelector('#scenarios');
+        let scenario = scenarioSelect.value;
         let running = false;
         const isHint = () => scenario.endsWith('hint');
         const minCols = name => name === 'Parallel bombs' ? 6 : name === 'Five-match' ? 5 : 4;
@@ -74,7 +97,7 @@
         const instructions = document.querySelector('#instructions');
         const metrics = document.querySelector('#metrics');
         const timing = document.querySelector('#timing');
-        const scenarioButtons = [...document.querySelectorAll('#scenarios button')];
+        const resetButton = document.querySelector('#reset');
         const runButton = document.querySelector('#run');
         const highlightButton = document.querySelector('#highlight');
 
@@ -102,13 +125,11 @@
                 `${board.getAllTiles().filter(tile => tile.type === 'rocket').length} rockets · ` +
                 `${board.getAllTiles().filter(tile => tile.type === 'bomb').length} bombs · ` +
                 `${locked.size} locked columns`;
-            scenarioButtons.forEach(button => {
-                const requiredCols = minCols(button.textContent);
-                button.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress || board.cols < requiredCols;
-                button.setAttribute('aria-pressed', String(button.textContent === scenario));
-            });
-            runButton.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress ||
-                board.cols < minCols(scenario);
+            for (const option of scenarioSelect.options) {
+                option.disabled = board.cols < minCols(option.value);
+            }
+            scenarioSelect.disabled = running || scene.activeResolutions > 0 || scene.resizeInProgress;
+            resetButton.disabled = runButton.disabled = scenarioSelect.disabled || board.cols < minCols(scenario);
         }
 
         function actionFor(name) {
@@ -116,6 +137,9 @@
                 x: Math.floor(scene.board.cols / 2),
                 y: Math.floor(scene.board.rows / 2)
             };
+            if (name === 'Deferred swap') {
+                return { coin: { x: 3, y: 0 }, from: { x: 1, y: 3 }, to: { x: 1, y: 2 } };
+            }
             if (name.startsWith('Parallel')) {
                 const gap = name === 'Parallel bombs' ? 5 : 1;
                 const x = Math.floor((scene.board.cols - gap - 1) / 2);
@@ -193,6 +217,13 @@
                     special(1, 2, 'H'); special(3, 2, 'V'); special(3, 4, 'B');
                 }
                 const action = scenarioAction;
+                if (action.coin) {
+                    // Collecting the top coin leaves the matching gem below it in place.
+                    scene.board.removeAt(action.coin);
+                    scene.board.createCoinTile(action.coin);
+                    const middle = scene.board.get({ x: 2, y: 2 });
+                    middle.matchKey = middle.frame = 1;
+                }
                 if (name === 'Bomb') special(action.from.x, action.from.y, 'B');
                 if (name === 'Bomb + bomb') {
                     special(action.from.x, action.from.y, 'B');
@@ -227,12 +258,16 @@
             if (scenarioAction.second) {
                 instructions.textContent = `Tap ${cellName(from)}, then ${cellName(scenarioAction.second)} during the first animation. Both should fire independently.`;
             }
+            if (scenarioAction.coin) {
+                instructions.textContent = 'Tap the coin, then swipe the purple gem in row 4, column 2 up once during refill. ' +
+                    'The three purple gems should clear when column 4 unlocks.';
+            }
             if (isHint()) {
                 instructions.textContent = (name === 'Idle hint' ? 'Wait 6 seconds.' :
                     'Swap the first two gems in the top row three times.') +
                     ' The pair in column 2, rows 2–3 should wiggle to suggest a pink rocket.';
             }
-            status.textContent = `Ready: ${name}. Select a scenario again to reset its board.`;
+            status.textContent = `Ready: ${name}.`;
             describe();
         }
 
@@ -326,7 +361,28 @@
             game.scale.resize(next.renderWidth, next.renderHeight);
             if (scene) describe();
         }
-        scenarioButtons.forEach(button => { button.onclick = () => reset(button.textContent); });
+        scenarioSelect.onchange = () => reset(scenarioSelect.value);
+        resetButton.onclick = () => reset(scenario);
+
+        async function runDeferredSwap({ coin, from, to }) {
+            const expected = [from, { x: 2, y: to.y }, { x: coin.x, y: to.y }]
+                .map(position => scene.board.get(position).id);
+            const refill = scene.runTap(coin);
+            const blocked = scene.columnLocks.isLocked(coin.x) && !scene.columnLocks.isLocked(from.x);
+            await scene.runSwap(from, to);
+            const queued = blocked && scene.pendingSwaps.length === 1 && scene.wrongSwaps === 0 &&
+                expected.every(id => scene.board.getById(id));
+            if (queued) status.textContent = 'Swap queued · Waiting for column 4 to unlock.';
+            await refill;
+            // The automatic retry starts its own playback when the coin column unlocks.
+            while (scene.activeResolutions) await new Promise(requestAnimationFrame);
+            const cleared = expected.every(id => !scene.board.getById(id));
+            status.textContent = queued && cleared && !scene.pendingSwaps.length &&
+                !scene.columnLocks.hasAny() && scene.wrongSwaps === 0
+                ? 'Pass · One swipe cleared all three gems after column 4 unlocked.'
+                : 'Fail · The swap should wait, then clear three gems without a second swipe or penalty.';
+        }
+
         runButton.onclick = async () => {
             if (runButton.disabled) return;
             reset(scenario);
@@ -334,7 +390,9 @@
             running = true;
             describe();
             try {
-                if (second) {
+                if (scenarioAction.coin) {
+                    await runDeferredSwap(scenarioAction);
+                } else if (second) {
                     const first = scene.runTap(from);
                     const firstColumns = scene.columnLocks.snapshot();
                     const next = scene.runTap(second);

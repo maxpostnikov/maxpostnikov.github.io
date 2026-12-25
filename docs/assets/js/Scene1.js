@@ -17,6 +17,7 @@ const WRONG_SWAP_LIMIT = 3;
 class Scene1 extends Phaser.Scene {
     constructor() {
         super("bootGame");
+        this.pendingSwaps = [];
     }
 
     preload() {
@@ -35,6 +36,7 @@ class Scene1 extends Phaser.Scene {
         this.tileScale = this.tileWidth / 256;
         this.tileVisibilityThreshold = 1 / 3;
         this.columnLocks = new ColumnLockManager();
+        this.pendingSwaps.length = 0;
         this.activeResolutions = 0;
         this.hintIdleMs = 0;
         this.wrongSwaps = 0;
@@ -156,9 +158,33 @@ class Scene1 extends Phaser.Scene {
             positionB,
             { blockedColumns }
         );
+        if (result.deferred) {
+            // Keep one intent per pair, even if the player repeats the swipe.
+            const usesEndpoint = cell => [positionA, positionB].some(pos =>
+                pos.x === cell.x && pos.y === cell.y
+            );
+            this.pendingSwaps = this.pendingSwaps.filter(({ from, to }) =>
+                !usesEndpoint(from) && !usesEndpoint(to));
+            this.pendingSwaps.push(result.deferred);
+            return;
+        }
         if (result.accepted) this.wrongSwaps = 0;
         else if (result.events.some(event => event.type === "revert")) this.wrongSwaps++;
         await this.playResolutionEvents(result.events);
+    }
+
+    retryPendingSwaps() {
+        if (this.resizeInProgress || this.pendingGameSize || !this.pendingSwaps.length) return;
+        const pending = this.pendingSwaps;
+        this.pendingSwaps = [];
+        for (const swap of pending) {
+            if (swap.required.some(tile => this.board.get(tile.position)?.id !== tile.id)) continue;
+            if (swap.required.some(tile => this.columnLocks.isLocked(tile.position.x))) {
+                this.pendingSwaps.push(swap);
+                continue;
+            }
+            void this.runSwap(swap.from, swap.to);
+        }
     }
 
     async runTap(position) {
@@ -278,6 +304,7 @@ class Scene1 extends Phaser.Scene {
     }
 
     onResize() {
+        this.pendingSwaps = [];
         this.hintIdleMs = 0;
         this.wrongSwaps = 0;
         this.boardView.clearHint();
@@ -350,6 +377,7 @@ class Scene1 extends Phaser.Scene {
             }
             if (!finished.size) return;
             this.columnLocks.unlock(finished);
+            this.retryPendingSwaps();
             this.events.emit("columns-unlocked", finished);
             if ((remaining.size || settledColumn !== undefined) && !this.pendingBoardCheck) {
                 // Combine simultaneous releases and scan against the latest lock set.

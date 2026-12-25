@@ -98,6 +98,24 @@ test("resolution ignores matches in locked columns but resolves free columns", (
     );
 });
 
+test("a third gem in a locked column defers a valid swap without reverting it", () => {
+    const board = createBoardFromRows([[1, 0, 0], [0, 2, 3]]);
+    const engine = new ResolutionEngine({
+        board, matchAnalyzer: new MatchAnalyzer(), specialTileRegistry: board.specialTileRegistry
+    });
+    const from = { x: 0, y: 0 };
+    const to = { x: 0, y: 1 };
+    const before = board.getAllTiles().map(tile => tile.snapshot());
+    const blockedColumns = new Set([2]);
+    const result = engine.dispatchSwap(from, to, { blockedColumns });
+    assert.ok(result.deferred);
+    assert.deepEqual(result.events, []);
+    assert.deepEqual(board.getAllTiles().map(tile => tile.snapshot()), before);
+    const invalid = engine.dispatchSwap({ x: 1, y: 0 }, { x: 1, y: 1 }, { blockedColumns });
+    assert.deepEqual(invalid.events.map(event => event.type), ["swap", "revert"]);
+    assert.equal(engine.dispatchSwap(from, to).accepted, true);
+});
+
 test("swaps cannot enter a locked column", () => {
     const registry = createRegistry();
     const board = createBoardFromRows([

@@ -163,6 +163,67 @@ test("three reverted swaps trigger a hint after playback and success resets the 
     assert.equal(scene.wrongSwaps, 0);
 });
 
+function pendingMatchFixture() {
+    const { scene } = sceneFixture([[0, 1, 0, 0, 5], [2, 0, 3, 4, 1]]);
+    delete scene.runSwap;
+    scene.activeResolutions = 0;
+    scene.wrongSwaps = 0;
+    scene.events = new EventEmitter();
+    scene.resolutionEngine = new ResolutionEngine({
+        board: scene.board,
+        specialTileRegistry: scene.board.specialTileRegistry,
+        matchAnalyzer: new MatchAnalyzer()
+    });
+    const animations = [];
+    scene.boardView.playEvents = (events, progress) => new Promise(resolve => {
+        animations.push({ events, progress, resolve });
+    });
+    const playback = scene.playResolutionEvents([3, 4].map(x => ({
+        type: "refill", tiles: [{ tile: { position: { x, y: 0 } } }]
+    })));
+    const swipe = () => {
+        scene.handlePointerDown({ id: 0, x: 120, y: 120, time: 0 });
+        scene.handlePointerUp({ id: 0, x: 120, y: 40, time: 50 });
+    };
+    return { scene, animations, playback, swipe };
+}
+
+test("a swipe waits for the fourth gem and creates one rocket during a partial unlock", async () => {
+    const { scene, animations, playback, swipe } = pendingMatchFixture();
+    const before = scene.board.getAllTiles().map(tile => tile.snapshot());
+    swipe();
+    swipe();
+    assert.deepEqual(scene.board.getAllTiles().map(tile => tile.snapshot()), before);
+    assert.equal(animations.length, 1);
+    assert.equal(scene.pendingSwaps.length, 1);
+    animations[0].progress(1);
+    assert.equal(scene.activeResolutions, 2);
+    assert.equal(scene.columnLocks.isLocked(4), true);
+    const events = animations[1].events;
+    assert.equal(events[0].type, "swap");
+    assert.equal(events.find(event => event.type === "clear").tiles.length, 4);
+    assert.equal(events.find(event => event.type === "spawn-special").tiles[0].type, "rocket");
+    animations[0].resolve();
+    await playback;
+    animations[1].resolve();
+    await setImmediate();
+    assert.equal(animations.length, 2);
+    assert.equal(scene.columnLocks.hasAny(), false);
+});
+
+test("a pending swipe is dropped if a matching gem is replaced before unlock", async () => {
+    const { scene, animations, playback, swipe } = pendingMatchFixture();
+    swipe();
+    const position = { x: 2, y: 0 };
+    scene.board.removeAt(position);
+    scene.board.createNormalTile(position, 0);
+    animations[0].resolve();
+    await playback;
+    assert.equal(animations.length, 1);
+    assert.equal(scene.pendingSwaps.length, 0);
+    assert.equal(scene.wrongSwaps, 0);
+});
+
 test("a settled rocket column can be reused while a narrower cascade is playing", async () => {
     const { scene } = sceneFixture([[0, 1, 2, "V"], ["H", 3, 4, 5]]);
     scene.events = new EventEmitter();

@@ -116,6 +116,37 @@ export default class ResolutionEngine {
             return { accepted: true, events };
         }
 
+        if (blockedColumns.size && tileA.matchKey !== tileB.matchKey) {
+            // The model already contains the landing positions. Check the whole
+            // match before masking busy columns, including a possible fourth
+            // gem or an intersecting run that would change special creation.
+            const full = this.matchAnalyzer.analyze(this.board);
+            const matches = full.clusters.filter(cluster =>
+                cluster.tiles.includes(tileA) || cluster.tiles.includes(tileB)
+            );
+            if (matches.length) {
+                const { removedTiles } = this.planWave({
+                    initialTiles: matches.flatMap(cluster => cluster.tiles),
+                    seedActivations: [],
+                    context: { ...actionContext, analysis: full }
+                });
+                if (removedTiles.some(tile => blockedColumns.has(tile.position.x))) {
+                    this.board.swap(tileA.position, tileB.position);
+                    const required = new Set([tileA, tileB, ...removedTiles]);
+                    return {
+                        accepted: false,
+                        events: [],
+                        deferred: {
+                            from: fromA, to: fromB,
+                            required: Array.from(required, tile => ({
+                                id: tile.id, position: { ...tile.position }
+                            }))
+                        }
+                    };
+                }
+            }
+        }
+
         const analysis = this.matchAnalyzer.analyze(this.board, {
             blockedColumns
         });
